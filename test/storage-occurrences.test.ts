@@ -77,6 +77,61 @@ describe("occurrence storage", () => {
     });
   });
 
+  it("retains structured conditions across edits, clear, restart and pending delivery", () => {
+    const directory = mkdtempSync(join(tmpdir(), "condition-snapshot-"));
+    directories.push(directory);
+    const filename = join(directory, "alerts.sqlite");
+    let db = new AlertDatabase(filename);
+    const message = "Check door 2; temperature 280 K";
+    const sample = {
+      message,
+      units: "K",
+      value: 285.15,
+      capturedAt: "2026-11-29T00:00:00Z",
+      condition: {
+        path: "environment.refrigerator.temperature",
+        state: "alarm",
+        lower: 279.15,
+        upper: 293.15,
+      },
+    };
+    const original = db.ingest(active({ message, messageSample: sample }), [
+      "ntfy",
+    ])!;
+    const next = {
+      ...sample,
+      value: 286.15,
+      condition: { ...sample.condition, upper: 300 },
+    };
+    db.ingest(active({ message, messageSample: next }), ["ntfy"]);
+    expect(db.getAlert(original.id).messageSample).toEqual(next);
+    db.ingest(
+      active({
+        state: "cleared",
+        severity: "normal",
+        message: undefined,
+        sourcePayload: null,
+      }),
+      ["ntfy"],
+    );
+    db.close();
+    db = new AlertDatabase(filename);
+    databases.push(db);
+    expect(db.getAlert(original.id).currentState).toBe("cleared");
+    expect(db.listDeliveries()[0].alertSnapshot?.message).toBe(message);
+    expect(db.getAlert(original.id).messageSample).toBeUndefined();
+    expect(
+      db
+        .listAlertEvents(original.id)
+        .find((event) => event.eventType === "raised")?.messageSample,
+    ).toEqual(sample);
+    expect(db.listDeliveries()[0].alertSnapshot?.messageSample).toEqual(sample);
+    expect(db.listDeliveries()[0].state).toBe("pending");
+    expect(db.db.prepare("PRAGMA user_version").get()).toEqual({
+      user_version: 6,
+    });
+  });
+
   it("keeps the raised sample in history and delivery snapshots during value updates", () => {
     const db = database();
     const message = "273.15 < value < 300";

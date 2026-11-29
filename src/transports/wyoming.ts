@@ -305,7 +305,14 @@ export class WyomingTransport implements NotificationTransport {
     }
     if (shouldSpeak) {
       const speech = await this.announce(
-        renderSpeechText(alert, name, delivery.operation),
+        [
+          renderSpeechText(alert, name, delivery.operation),
+          delivery.operation === "resolve"
+            ? undefined
+            : context.rendered.condition,
+        ]
+          .filter(Boolean)
+          .join(". "),
         priority,
         context.signal,
         `${delivery.id}:speech`,

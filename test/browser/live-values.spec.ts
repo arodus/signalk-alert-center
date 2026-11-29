@@ -7,11 +7,20 @@ test("shows live converted readings and age while history keeps the receipt valu
   page,
   request,
 }) => {
-  const sensor = "environment.inside.refrigerator.temperature";
+  const sensor = "environment.inside.liveValueTest.temperature";
   const path = `notifications.${sensor}`;
   const source = "fixture.live-values";
   await request.post(`${fixture}/clear`, { data: { path, source } });
-  await request.post(`${fixture}/reading`, { data: { value: 280.15 } });
+  await request.post(`${fixture}/zones`, {
+    data: {
+      path: sensor,
+      units: "K",
+      zones: [{ lower: 273.15, upper: 373.15, state: "alarm" }],
+    },
+  });
+  await request.post(`${fixture}/reading`, {
+    data: { path: sensor, value: 280.15 },
+  });
   await request.post(`${fixture}/raise`, {
     data: { path, source, message: "273.15 < value < 373.15" },
   });
@@ -27,7 +36,7 @@ test("shows live converted readings and age while history keeps the receipt valu
     })
     .toBe(280.15);
   await page.route(
-    "**/signalk/v1/api/vessels/self/environment/inside/refrigerator/temperature/meta",
+    "**/signalk/v1/api/vessels/self/environment/inside/liveValueTest/temperature/meta",
     (route) =>
       route.fulfill({
         json: {
@@ -40,13 +49,15 @@ test("shows live converted readings and age while history keeps the receipt valu
   const row = page.locator(`tr[data-occurrence-id="${id}"]`);
   await expect(row.locator('[data-label="Value"]')).toHaveText("7 °C");
   await expect(row.locator('[data-label="Age"]')).toHaveText(/\d+s/);
-  await expect(row.locator(".alert-summary")).toContainText(
-    "0 °C ≤ 7 °C < 100 °C",
+  await expect(row.locator(".alert-condition")).toContainText(
+    "Condition: 0–100 °C · Reading: 7 °C",
   );
-  await request.post(`${fixture}/reading`, { data: { value: 282.15 } });
+  await request.post(`${fixture}/reading`, {
+    data: { path: sensor, value: 282.15 },
+  });
   await expect(row.locator('[data-label="Value"]')).toHaveText("9 °C");
-  await expect(row.locator(".alert-summary")).toContainText(
-    "0 °C ≤ 9 °C < 100 °C",
+  await expect(row.locator(".alert-condition")).toContainText(
+    "Condition: 0–100 °C · Reading: 9 °C",
   );
   await page.screenshot({
     path: `test-results/live-values-overview-${test.info().project.name}.png`,
@@ -63,11 +74,11 @@ test("shows live converted readings and age while history keeps the receipt valu
       .messageSample.value,
   ).toBe(280.15);
   await row.click();
-  await expect(page.locator("#drawer-body > p").first()).toContainText(
-    "0 °C ≤ 7 °C < 100 °C",
+  await expect(page.locator("#drawer-body > .alert-condition")).toContainText(
+    "Condition: 0–100 °C · Reading: 7 °C",
   );
   await expect(page.locator("#event-list")).toContainText(
-    "0 °C ≤ 7 °C < 100 °C",
+    "Condition: 0–100 °C · Reading: 7 °C",
   );
   await expect(
     page
@@ -120,10 +131,12 @@ test("shows live converted readings and age while history keeps the receipt valu
         },
       }),
   );
-  await request.post(`${fixture}/reading`, { data: { value: null } });
+  await request.post(`${fixture}/reading`, {
+    data: { path: sensor, value: null },
+  });
   await expect(row.locator('[data-label="Value"]')).toHaveText("Stale");
-  await expect(row.locator(".alert-summary")).toContainText("Stale");
-  await expect(row.locator(".alert-summary")).not.toContainText("Live");
+  await expect(row.locator(".alert-condition")).toContainText("Stale");
+  await expect(row.locator(".alert-condition")).not.toContainText("Live");
   await request.post(`${fixture}/clear`, { data: { path, source } });
 });
 

@@ -2,6 +2,7 @@ import { AlertRecord, DeliveryRecord, Severity } from "../alerts/types";
 
 export interface RenderedAlert {
   title: string;
+  condition?: string;
   body: string;
   severity: Severity;
   occurredAt: Date;
@@ -31,6 +32,7 @@ export function renderAlert(
   alert: AlertRecord,
   template?: string,
   name = alert.path,
+  condition?: string,
 ): RenderedAlert {
   const unknownRemoval =
     alert.coreAlert?.state === "normal" && !alert.coreResolutionConfirmed;
@@ -83,7 +85,10 @@ export function renderAlert(
     .trim();
   return {
     title: customBody ? "" : title,
-    body: customBody || defaultBody,
+    body: condition
+      ? `${customBody || defaultBody}\n${condition}`
+      : customBody || defaultBody,
+    ...(condition ? { condition } : {}),
     severity: alert.maxSeverity,
     occurredAt: alert.firstSeenAt,
     clearedAt: alert.clearedAt,

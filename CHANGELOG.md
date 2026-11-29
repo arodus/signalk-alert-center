@@ -5,6 +5,8 @@ Versioning while it remains pre-1.0.
 
 ## [Unreleased]
 
+- Preserve notification messages unchanged and show zone conditions and readings separately in display units. New receipt snapshots keep conditions stable in history and queued deliveries after zone edits. Existing generated-zone snapshots remain readable; older records without snapshots stay message-only. No configuration change, database migration, or new placeholders are required.
+
 ## [0.11.1] - 2026-11-28
 
 ### Upgrade and rollback

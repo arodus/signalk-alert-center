@@ -438,6 +438,27 @@ await json(
     }),
   },
 );
+await json(`${signalkUrl}/plugins/signalk-test-fixture/zones`, {
+  method: "POST",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify({
+    path: "environment.inside.refrigerator.temperature",
+    units: "K",
+    zones: [
+      {
+        lower: 273.15,
+        upper: 293.15,
+        state: "alarm",
+        message: "Fridge 283.15 K",
+      },
+    ],
+  }),
+});
+await json(`${signalkUrl}/plugins/signalk-test-fixture/reading`, {
+  method: "POST",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify({ value: 283.15 }),
+});
 await json(`${signalkUrl}/plugins/signalk-test-fixture/raise`, {
   method: "POST",
   headers: { "content-type": "application/json" },
@@ -449,7 +470,11 @@ await json(`${signalkUrl}/plugins/signalk-test-fixture/raise`, {
 await eventually(
   () => json(`${mockUrl}/requests`),
   (requests) =>
-    requests.some((request) => request.body.includes("Fridge 50 °F")),
+    requests.some(
+      (request) =>
+        request.body.includes("Fridge 283.15 K") &&
+        request.body.includes("Condition: 32–68 °F · Reading: 50 °F"),
+    ),
   "outgoing message did not honor Signal K Fahrenheit path preference",
 );
 await json(`${signalkUrl}/skServer/plugins/signalk-alert-center/config`, {
@@ -992,8 +1017,9 @@ if (major > 2 || (major === 2 && minor >= 38)) {
   );
   assert.equal(occurrence.message, "Acceptance sensor at 10");
   assert.equal(occurrence.messageSample?.value, 10);
-  assert.deepEqual(occurrence.messageSample?.generatedZone, {
-    name: "Acceptance sensor",
+  assert.deepEqual(occurrence.messageSample?.condition, {
+    path: sensor,
+    state: "alarm",
     lower: 10,
     upper: 10,
   });

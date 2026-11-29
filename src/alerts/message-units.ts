@@ -1,1 +1,1 @@
-export { convertAlertMessage } from "../../public/units";
+export { formatAlertCondition } from "../../public/units";

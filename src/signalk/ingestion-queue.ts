@@ -68,6 +68,9 @@ export class BoundedIngestionQueue {
       normalized.location ?? null,
       entry.messageSample?.value ?? null,
       entry.messageSample?.units ?? null,
+      entry.messageSample?.condition ??
+        entry.messageSample?.generatedZone ??
+        null,
     ]);
     const pending = this.latestByKey.get(key);
     if (pending && !pending.consumed && pending.signature === signature) {
@@ -134,6 +137,9 @@ function snapshotEntry(
   return {
     ...entry,
     value: structuredClone(entry.value),
+    messageSample: entry.messageSample
+      ? structuredClone(entry.messageSample)
+      : undefined,
     sourceTimestamp: entry.sourceTimestamp
       ? new Date(entry.sourceTimestamp)
       : undefined,
