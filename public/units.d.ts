@@ -23,7 +23,11 @@ export function displayZone(
 ): { zone: { lower?: number; upper?: number }; units?: string };
 
 export interface ConditionSample {
-  condition?: { lower?: number; upper?: number };
+  condition?: {
+    lower?: number;
+    upper?: number;
+    messageType?: "default" | "custom";
+  };
   generatedZone?: GeneratedZone;
   units?: string;
   value?: number;
@@ -38,4 +42,6 @@ export function selectZone(
   zones: unknown,
   value: unknown,
   state: string,
-): { lower?: number; upper?: number; state: string } | undefined;
+):
+  | { lower?: number; upper?: number; state: string; message?: string }
+  | undefined;

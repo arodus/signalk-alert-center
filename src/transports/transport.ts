@@ -49,7 +49,13 @@ export function renderAlert(
   const lifecycle = alert.clearedAt
     ? `Occurred at ${alert.firstSeenAt.toISOString()}. Cleared at ${alert.clearedAt.toISOString()} after ${Math.round((duration ?? 0) / 60000)} minutes.`
     : `First seen at ${alert.firstSeenAt.toISOString()}.`;
-  const defaultBody = `${alert.message ?? alert.path}${alert.location ? `\nLocation: ${alert.location}` : ""}\n${lifecycle}${removal}\nMaximum severity: ${alert.maxSeverity}.`;
+  const defaultZoneMessage = Boolean(
+    condition &&
+    !alert.coreAlert &&
+    alert.messageSample?.condition?.messageType === "default",
+  );
+  const message = defaultZoneMessage ? condition : alert.message;
+  const defaultBody = `${message ?? alert.path}${alert.location ? `\nLocation: ${alert.location}` : ""}\n${lifecycle}${removal}\nMaximum severity: ${alert.maxSeverity}.`;
   const localTime = (date: Date) =>
     date.toLocaleTimeString(undefined, {
       hour: "2-digit",
@@ -66,7 +72,7 @@ export function renderAlert(
           case "{severity}":
             return alert.maxSeverity;
           case "{message}":
-            return alert.message?.trim() || name;
+            return message?.trim() || name;
           case "{location}":
             return alert.location ?? "";
           case "{path}":
@@ -85,9 +91,11 @@ export function renderAlert(
     .trim();
   return {
     title: customBody ? "" : title,
-    body: condition
-      ? `${customBody || defaultBody}\n${condition}`
-      : customBody || defaultBody,
+    body:
+      condition &&
+      (!defaultZoneMessage || (customBody && !template?.includes("{message}")))
+        ? `${customBody || defaultBody}\n${condition}`
+        : customBody || defaultBody,
     ...(condition ? { condition } : {}),
     severity: alert.maxSeverity,
     occurredAt: alert.firstSeenAt,

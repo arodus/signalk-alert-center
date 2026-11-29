@@ -477,6 +477,86 @@ await eventually(
     ),
   "outgoing message did not honor Signal K Fahrenheit path preference",
 );
+// Native zones classify the message from metadata, not from sentence matching.
+const nativeSensor = "environment.inside.defaultMessage.temperature";
+await json(`${signalkUrl}/plugins/signalk-test-fixture/reading`, {
+  method: "POST",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify({ path: nativeSensor, value: 270 }),
+});
+await json(`${signalkUrl}/plugins/signalk-test-fixture/zones`, {
+  method: "POST",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify({
+    path: nativeSensor,
+    units: "K",
+    zones: [{ lower: 279.15, upper: 293.15, state: "alarm" }],
+  }),
+});
+const nativeDefinitions = await eventually(
+  () =>
+    json(`${signalkUrl}/plugins/signalk-alert-center/definitions?limit=100`),
+  (page) =>
+    page.items.some(
+      (item) => item.pathPattern === `notifications.${nativeSensor}`,
+    ),
+  "native test definition was not discovered",
+);
+const nativeDefinition = nativeDefinitions.items.find(
+  (item) => item.pathPattern === `notifications.${nativeSensor}`,
+);
+await json(
+  `${signalkUrl}/plugins/signalk-alert-center/definitions/${encodeURIComponent(nativeDefinition.id)}/policy`,
+  {
+    method: "PATCH",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      enabled: true,
+      notifierIds: ["Acceptance ntfy"],
+      activationDelaySeconds: 0,
+    }),
+  },
+);
+await json(`${signalkUrl}/plugins/signalk-test-fixture/reading`, {
+  method: "POST",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify({ path: nativeSensor, value: 285.15 }),
+});
+const nativeDefault = await eventually(
+  () =>
+    json(
+      `${signalkUrl}/plugins/signalk-alert-center/occurrences?state=active&limit=100`,
+    ),
+  (page) =>
+    page.items.some(
+      (item) =>
+        item.path === `notifications.${nativeSensor}` &&
+        item.source === "self.notificationhandler" &&
+        item.messageSample?.condition?.messageType === "default",
+    ),
+  "native default message was not classified from zone metadata",
+);
+const defaultOccurrence = nativeDefault.items.find(
+  (item) =>
+    item.path === `notifications.${nativeSensor}` &&
+    item.source === "self.notificationhandler",
+);
+await eventually(
+  () => json(`${mockUrl}/requests`),
+  (requests) =>
+    requests.some(
+      (request) =>
+        request.headers.title === `ALARM: notifications.${nativeSensor}` &&
+        request.body.includes("Condition: 6–20 °C · Reading: 12 °C") &&
+        !request.body.includes(defaultOccurrence.message),
+    ),
+  "default zone delivery did not replace the generated sentence with its condition",
+);
+await json(`${signalkUrl}/plugins/signalk-test-fixture/zones`, {
+  method: "POST",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify({ path: nativeSensor, zones: null }),
+});
 await json(`${signalkUrl}/skServer/plugins/signalk-alert-center/config`, {
   method: "POST",
   headers: { "content-type": "application/json" },
@@ -1020,6 +1100,7 @@ if (major > 2 || (major === 2 && minor >= 38)) {
   assert.deepEqual(occurrence.messageSample?.condition, {
     path: sensor,
     state: "alarm",
+    messageType: "default",
     lower: 10,
     upper: 10,
   });

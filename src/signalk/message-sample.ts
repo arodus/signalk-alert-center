@@ -45,6 +45,14 @@ export function captureMessageSample(
       condition: {
         path,
         state: zone.state,
+        // Other publishers may supply their own text on the same notification path.
+        ...(entry.source === "self.notificationhandler"
+          ? {
+              messageType: zone.message
+                ? ("custom" as const)
+                : ("default" as const),
+            }
+          : {}),
         lower: zone.lower,
         upper: zone.upper,
       },

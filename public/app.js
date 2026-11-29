@@ -431,6 +431,18 @@ function displayedCondition(item, live = false) {
     ? `${condition}${live ? ` · ${reading?.timedOut ? "Stale" : Number.isFinite(value) ? "Live" : "Live value unavailable"}` : ""}`
     : "";
 }
+// Only receipt-time classification can hide a native default sentence.
+// Current metadata must never reinterpret custom or historical messages.
+function displayedMessage(item, message = item?.message) {
+  return item?.messageSample?.condition?.messageType === "default" &&
+    displayedCondition(item)
+    ? ""
+    : message;
+}
+function messageMarkup(item, message = item?.message) {
+  const text = displayedMessage(item, message);
+  return text ? `<p>${escapeHtml(text)}</p>` : "";
+}
 function conditionMarkup(item, live = false) {
   const condition = displayedCondition(item, live);
   return `<span class="cell-detail alert-condition"${condition ? "" : " hidden"}>${escapeHtml(condition)}</span>`;
@@ -668,7 +680,7 @@ function renderDefinitions() {
             const { definition: item, occurrence, active, latest } = definition;
             const hasHistory = Boolean(latest || item.fireCount);
             const alertSummary = [
-              latest?.message,
+              displayedMessage(latest),
               item.ruleStatus,
               active && item.sourceType === "rule" ? latest.path : "",
               definitionZones(item).length
@@ -850,9 +862,14 @@ function renderAlertHistory() {
             const message =
               event.eventType === "severity_changed" && event.payload
                 ? `${event.payload.from ?? "unknown"} → ${event.payload.to ?? event.severity}`
-                : event.eventType === "message_changed" && event.payload
-                  ? `${event.payload.from ?? "No message"} → ${event.payload.to ?? event.message ?? "No message"}`
-                  : (event.messageSample?.message ?? event.message);
+                : displayedMessage(
+                    event,
+                    event.eventType === "message_changed" &&
+                      event.payload &&
+                      !event.messageSample?.condition?.messageType
+                      ? `${event.payload.from ?? "No message"} → ${event.payload.to ?? event.message ?? "No message"}`
+                      : (event.messageSample?.message ?? event.message),
+                  );
             return `<tr class="clickable-row alert-history-row" data-history-occurrence-id="${escapeHtml(event.alertId)}" tabindex="0" aria-label="Open occurrence ${event.occurrenceNumber} of ${escapeHtml(title)}">
               <td data-label="Alert"><strong class="cell-title">${escapeHtml(title)}</strong><span class="cell-detail compact-detail">Occurrence ${event.occurrenceNumber} · ${escapeHtml(event.path)}</span></td>
               <td data-label="Update"><strong class="cell-title history-event-type">${escapeHtml(eventLabel(event.eventType))}</strong>${eventLocation(event) ? `<span class="cell-detail compact-detail">Location: ${escapeHtml(eventLocation(event))}</span>` : ""}${message ? `<span class="cell-detail compact-detail">${escapeHtml(message)}</span>` : ""}${conditionMarkup(event)}</td>
@@ -1205,7 +1222,7 @@ function renderDeliveryDetail(delivery) {
     delivery.state,
   );
   elements.deliveryDialogTitle.textContent = alertTitle;
-  elements.deliveryDialogBody.innerHTML = `<p>${escapeHtml(alert.message ?? alert.path ?? "The related alert is no longer available.")}</p>${conditionMarkup(alert)}<p class="cell-detail">${escapeHtml(alert.path ?? "Unknown alert path")}${alert.occurrenceNumber ? ` · occurrence ${alert.occurrenceNumber}` : ""}</p><dl class="detail-grid"><div><dt>Notification service</dt><dd>${escapeHtml(service.name ?? delivery.transportInstanceId)} · ${escapeHtml(service.type ?? "unknown")}</dd></div><div><dt>Operation</dt><dd>${escapeHtml(delivery.operation ?? "notify")}</dd></div><div><dt>Delivery cycle</dt><dd>${delivery.cycle ?? 1}${delivery.cycle > 1 ? ` (repeat ${delivery.cycle - 1})` : " (initial)"}</dd></div><div><dt>Status</dt><dd>${renderDeliveryStatus(delivery)}</dd></div><div><dt>Attempts</dt><dd>${delivery.attemptCount ?? 0}</dd></div><div><dt>Last attempt</dt><dd>${formatDate(delivery.lastAttemptAt)}</dd></div><div><dt>Next retry</dt><dd>${formatDate(delivery.nextAttemptAt)}</dd></div><div><dt>${audioWasSkipped(delivery) ? "Skipped" : service.type === "wyoming" ? "Accepted" : "Delivered"}</dt><dd>${formatDate(delivery.deliveredAt)}</dd></div><div><dt>Queued</dt><dd>${formatDate(delivery.createdAt)}</dd></div><div><dt>Remote delivery ID</dt><dd>${escapeHtml(audioWasSkipped(delivery) ? "—" : (delivery.remoteId ?? "—"))}</dd></div></dl>${delivery.lastErrorCode || delivery.lastErrorMessage ? `<section class="delivery-error"><h3>Latest error</h3><p><strong>${escapeHtml(delivery.lastErrorCode ?? "Delivery failed")}</strong>${delivery.lastErrorMessage ? ` · ${escapeHtml(delivery.lastErrorMessage)}` : ""}</p></section>` : ""}${renderPlaybackDetails(delivery.playback)}`;
+  elements.deliveryDialogBody.innerHTML = `${messageMarkup(alert, alert.message ?? alert.path ?? "The related alert is no longer available.")}${conditionMarkup(alert)}<p class="cell-detail">${escapeHtml(alert.path ?? "Unknown alert path")}${alert.occurrenceNumber ? ` · occurrence ${alert.occurrenceNumber}` : ""}</p><dl class="detail-grid"><div><dt>Notification service</dt><dd>${escapeHtml(service.name ?? delivery.transportInstanceId)} · ${escapeHtml(service.type ?? "unknown")}</dd></div><div><dt>Operation</dt><dd>${escapeHtml(delivery.operation ?? "notify")}</dd></div><div><dt>Delivery cycle</dt><dd>${delivery.cycle ?? 1}${delivery.cycle > 1 ? ` (repeat ${delivery.cycle - 1})` : " (initial)"}</dd></div><div><dt>Status</dt><dd>${renderDeliveryStatus(delivery)}</dd></div><div><dt>Attempts</dt><dd>${delivery.attemptCount ?? 0}</dd></div><div><dt>Last attempt</dt><dd>${formatDate(delivery.lastAttemptAt)}</dd></div><div><dt>Next retry</dt><dd>${formatDate(delivery.nextAttemptAt)}</dd></div><div><dt>${audioWasSkipped(delivery) ? "Skipped" : service.type === "wyoming" ? "Accepted" : "Delivered"}</dt><dd>${formatDate(delivery.deliveredAt)}</dd></div><div><dt>Queued</dt><dd>${formatDate(delivery.createdAt)}</dd></div><div><dt>Remote delivery ID</dt><dd>${escapeHtml(audioWasSkipped(delivery) ? "—" : (delivery.remoteId ?? "—"))}</dd></div></dl>${delivery.lastErrorCode || delivery.lastErrorMessage ? `<section class="delivery-error"><h3>Latest error</h3><p><strong>${escapeHtml(delivery.lastErrorCode ?? "Delivery failed")}</strong>${delivery.lastErrorMessage ? ` · ${escapeHtml(delivery.lastErrorMessage)}` : ""}</p></section>` : ""}${renderPlaybackDetails(delivery.playback)}`;
   elements.deliveryRetry.hidden = !retryable;
   elements.deliveryRetry.dataset.id = delivery.id;
   elements.deliveryDelete.hidden = !retryable;
@@ -1339,7 +1356,7 @@ async function openOccurrence(id) {
     state.selectedDefinition = occurrence.definitionId;
     state.eventCursor = undefined;
     elements.drawerTitle.textContent = definition?.name ?? occurrence.path;
-    elements.drawerBody.innerHTML = `<p>${escapeHtml(occurrence.message ?? occurrence.path)}</p>${conditionMarkup(occurrence)}${Number.isFinite(occurrence.messageSample?.value) ? `<p class="cell-detail">Reading captured ${formatDate(occurrence.messageSample.capturedAt)}</p>` : ""}<p class="cell-detail">${escapeHtml(occurrence.path)} · ${escapeHtml(sourceName(occurrence.sourceKey, occurrence.source))}</p><dl class="detail-grid">${occurrence.location ? `<div><dt>Location</dt><dd>${escapeHtml(occurrence.location)}</dd></div>` : ""}<div><dt>State</dt><dd>${escapeHtml(occurrenceState(occurrence))}</dd></div>${occurrence.coreAlert ? `<div><dt>Core alert ID</dt><dd>${escapeHtml(occurrence.coreAlert.id)}</dd></div><div><dt>Condition</dt><dd>${occurrence.coreAlert.clearReason === "displaced" ? "Unknown after displacement" : occurrence.coreAlert.latching ? "Momentary event" : occurrence.coreAlert.condition ? "Present" : "Ended"}</dd></div><div><dt>Related paths</dt><dd>${escapeHtml(occurrence.coreAlert.references?.join(", ") || "—")}</dd></div>` : ""}<div><dt>Severity</dt><dd>${escapeHtml(occurrence.maxSeverity)}</dd></div><div><dt>Acknowledged</dt><dd>${formatDate(occurrence.acknowledgedAt)}</dd></div><div><dt>Silenced</dt><dd>${formatDate(occurrence.silencedAt)}</dd></div><div><dt>Notification services</dt><dd>${escapeHtml(definition?.policy?.notifierIds?.join(", ") || "No delivery selected")}</dd></div><div><dt>Started</dt><dd>${formatDate(occurrence.startedAt)}</dd></div><div><dt>Cleared</dt><dd>${formatDate(occurrence.clearedAt)}</dd></div></dl>${definition && definitionZones(definition).length ? `<section class="drawer-zones"><h3>Defined zones</h3><div class="zone-ranges">${zoneBadges(definition)}</div></section>` : ""}${ruleDetails(definition)}${recentOccurrencesMarkup(recent, id)}<div class="drawer-actions" data-required-access="readwrite">${occurrenceActions(occurrence)}${drawerPolicyActions(definition)}</div>`;
+    elements.drawerBody.innerHTML = `${messageMarkup(occurrence, occurrence.message ?? occurrence.path)}${conditionMarkup(occurrence)}${Number.isFinite(occurrence.messageSample?.value) ? `<p class="cell-detail">Reading captured ${formatDate(occurrence.messageSample.capturedAt)}</p>` : ""}<p class="cell-detail">${escapeHtml(occurrence.path)} · ${escapeHtml(sourceName(occurrence.sourceKey, occurrence.source))}</p><dl class="detail-grid">${occurrence.location ? `<div><dt>Location</dt><dd>${escapeHtml(occurrence.location)}</dd></div>` : ""}<div><dt>State</dt><dd>${escapeHtml(occurrenceState(occurrence))}</dd></div>${occurrence.coreAlert ? `<div><dt>Core alert ID</dt><dd>${escapeHtml(occurrence.coreAlert.id)}</dd></div><div><dt>Condition</dt><dd>${occurrence.coreAlert.clearReason === "displaced" ? "Unknown after displacement" : occurrence.coreAlert.latching ? "Momentary event" : occurrence.coreAlert.condition ? "Present" : "Ended"}</dd></div><div><dt>Related paths</dt><dd>${escapeHtml(occurrence.coreAlert.references?.join(", ") || "—")}</dd></div>` : ""}<div><dt>Severity</dt><dd>${escapeHtml(occurrence.maxSeverity)}</dd></div><div><dt>Acknowledged</dt><dd>${formatDate(occurrence.acknowledgedAt)}</dd></div><div><dt>Silenced</dt><dd>${formatDate(occurrence.silencedAt)}</dd></div><div><dt>Notification services</dt><dd>${escapeHtml(definition?.policy?.notifierIds?.join(", ") || "No delivery selected")}</dd></div><div><dt>Started</dt><dd>${formatDate(occurrence.startedAt)}</dd></div><div><dt>Cleared</dt><dd>${formatDate(occurrence.clearedAt)}</dd></div></dl>${definition && definitionZones(definition).length ? `<section class="drawer-zones"><h3>Defined zones</h3><div class="zone-ranges">${zoneBadges(definition)}</div></section>` : ""}${ruleDetails(definition)}${recentOccurrencesMarkup(recent, id)}<div class="drawer-actions" data-required-access="readwrite">${occurrenceActions(occurrence)}${drawerPolicyActions(definition)}</div>`;
     elements.drawerResult.textContent = "";
     bindRecentOccurrenceLinks();
     bindOccurrenceActions();
@@ -1365,7 +1382,7 @@ async function loadEvents(append) {
     const html = pageItems(page)
       .map(
         (event) =>
-          `<article class="event-row"><span class="event-dot"></span><div><strong>${escapeHtml(String(event.eventType).replaceAll("_", " "))}</strong><time>${formatDate(event.occurredAt)}</time>${eventLocation(event) ? `<p class="event-location">Location: ${escapeHtml(eventLocation(event))}</p>` : ""}${(event.messageSample?.message ?? event.message ?? event.payload?.message) ? `<p>${escapeHtml(event.messageSample?.message ?? event.message ?? event.payload.message)}</p>` : ""}${conditionMarkup({ ...event, definitionId: state.selectedDefinition })}</div></article>`,
+          `<article class="event-row"><span class="event-dot"></span><div><strong>${escapeHtml(String(event.eventType).replaceAll("_", " "))}</strong><time>${formatDate(event.occurredAt)}</time>${eventLocation(event) ? `<p class="event-location">Location: ${escapeHtml(eventLocation(event))}</p>` : ""}${messageMarkup(event, event.messageSample?.message ?? event.message ?? event.payload?.message)}${conditionMarkup({ ...event, definitionId: state.selectedDefinition })}</div></article>`,
       )
       .join("");
     elements.events.innerHTML = append

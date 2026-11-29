@@ -8,8 +8,11 @@ import { DiscordTransport } from "../src/transports/discord";
 import { TelegramTransport } from "../src/transports/telegram";
 import { PushoverTransport } from "../src/transports/pushover";
 import { PagerDutyTransport } from "../src/transports/pagerduty";
-import { WyomingTransport } from "../src/transports/wyoming";
-import { NotificationTransport } from "../src/transports/transport";
+import { renderSpeechText, WyomingTransport } from "../src/transports/wyoming";
+import {
+  renderAlert,
+  NotificationTransport,
+} from "../src/transports/transport";
 
 describe("outgoing message units", () => {
   it("formats only structured conditions and honors display units", () => {
@@ -53,6 +56,22 @@ describe("outgoing message units", () => {
     { rule: false, message: "273.15 < value < 373.15" },
     {
       rule: false,
+      message: "273.15 < value < 373.15",
+      messageType: "default" as const,
+    },
+    {
+      rule: false,
+      message: "Fridge between 273.15 and 373.15",
+      messageType: "default" as const,
+    },
+    // Custom text can look exactly like a generated sentence.
+    {
+      rule: false,
+      message: "Fridge between 273.15 and 373.15",
+      messageType: "custom" as const,
+    },
+    {
+      rule: false,
       message: "environment.refrigerator.temperature between 273.15 and 373.15",
     },
     {
@@ -68,7 +87,7 @@ describe("outgoing message units", () => {
     { rule: true, message: "Difference 5 K; coolant 95 °C; roll 0.4 rad" },
   ])(
     "preserves rule=$rule message '$message' and sends a separate condition for every transport",
-    async ({ rule, message, withCondition = !rule }) => {
+    async ({ rule, message, withCondition = !rule, messageType }) => {
       const database = new AlertDatabase();
       const bodies: string[] = [];
       vi.stubGlobal(
@@ -131,6 +150,7 @@ describe("outgoing message units", () => {
                 ? undefined
                 : {
                     path: "environment.refrigerator.temperature",
+                    messageType,
                     state: "alarm",
                     lower: 273.15,
                     upper: 373.15,
@@ -145,6 +165,29 @@ describe("outgoing message units", () => {
           now,
           { soundEnabled: false, speechEnabled: true },
         )!;
+        if (messageType === "default") {
+          const condition = "Condition: 0–100 °C · Reading: 10 °C";
+          for (const template of [
+            undefined,
+            "Notice: {message}",
+            "Notice: {name}",
+          ]) {
+            const body = renderAlert(alert, template, "Fridge", condition).body;
+            const speech = renderSpeechText(
+              { ...alert, speechTemplate: template },
+              "Fridge",
+              "notify",
+              condition,
+            );
+            for (const rendered of [body, speech]) {
+              expect(rendered).not.toContain(message);
+              expect(rendered.split(condition)).toHaveLength(2);
+            }
+          }
+          expect(renderSpeechText(alert, "Fridge", "resolve", condition)).toBe(
+            "Cleared. Fridge.",
+          );
+        }
         database.ingest(
           {
             sourceKey: alert.sourceKey,
@@ -169,12 +212,15 @@ describe("outgoing message units", () => {
         await scheduler.runOnce(now);
         expect(bodies).toHaveLength(5);
         for (const body of bodies) {
-          expect(body).toContain(message);
+          if (messageType === "default") expect(body).not.toContain(message);
+          else expect(body).toContain(message);
           if (withCondition)
             expect(body).toContain("Condition: 0–100 °C · Reading: 10 °C");
           else expect(body).not.toContain("Condition:");
         }
-        expect(JSON.stringify(announce.mock.calls)).toContain(message);
+        if (messageType === "default")
+          expect(JSON.stringify(announce.mock.calls)).not.toContain(message);
+        else expect(JSON.stringify(announce.mock.calls)).toContain(message);
         if (withCondition)
           expect(JSON.stringify(announce.mock.calls)).toContain(
             "Condition: 0–100 °C · Reading: 10 °C",

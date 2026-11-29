@@ -34,6 +34,32 @@ describe("structured condition receipt", () => {
     });
     expect(entry.value.message).toBe("Custom 5 K; door 2");
   });
+  it.each([
+    { configured: undefined, expected: "default" },
+    { configured: "", expected: "default" },
+    { configured: "Custom 5 K; door 2", expected: "custom" },
+    { configured: "   ", expected: "custom" },
+    { configured: "environment.depth.belowKeel below 2", expected: "custom" },
+  ])(
+    "classifies native messages from zone metadata: $expected ($configured)",
+    ({ configured, expected }) => {
+      const app = appFor(1, [
+        { upper: 2, state: "alarm", message: configured },
+      ]);
+      const native = { ...entry, source: "self.notificationhandler" };
+      const sample = captureMessageSample(app, native);
+      expect(sample?.condition?.messageType).toBe(expected);
+      expect(sample?.message).toBe(entry.value.message);
+      // Another publisher can send custom text on a path with native zones.
+      expect(
+        captureMessageSample(app, { ...entry, source: "another.plugin" })
+          ?.condition?.messageType,
+      ).toBeUndefined();
+      expect(
+        captureMessageSample(app, entry)?.condition?.messageType,
+      ).toBeUndefined();
+    },
+  );
   it("does not guess absent, invalid, stale or mismatched conditions", () => {
     const zones = [{ lower: 0, upper: 2, state: "alarm" }];
     for (const value of [undefined, null, "1", NaN, Infinity, -1, 3])

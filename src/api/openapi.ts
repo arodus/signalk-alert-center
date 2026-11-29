@@ -1056,6 +1056,12 @@ export function getAlertCenterOpenApi() {
               type: "object",
               required: ["path", "state"],
               properties: {
+                messageType: {
+                  type: "string",
+                  enum: ["default", "custom"],
+                  description:
+                    "Whether the native Signal K zone used its default message or configured custom text at receipt. Absent for unclassified publishers and older snapshots.",
+                },
                 path: { type: "string" },
                 state: { type: "string" },
                 lower: { type: "number" },

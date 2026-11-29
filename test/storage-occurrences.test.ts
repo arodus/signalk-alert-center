@@ -93,6 +93,7 @@ describe("occurrence storage", () => {
         state: "alarm",
         lower: 279.15,
         upper: 293.15,
+        messageType: "default" as const,
       },
     };
     const original = db.ingest(active({ message, messageSample: sample }), [
@@ -101,7 +102,11 @@ describe("occurrence storage", () => {
     const next = {
       ...sample,
       value: 286.15,
-      condition: { ...sample.condition, upper: 300 },
+      condition: {
+        ...sample.condition,
+        upper: 300,
+        messageType: "custom" as const,
+      },
     };
     db.ingest(active({ message, messageSample: next }), ["ntfy"]);
     expect(db.getAlert(original.id).messageSample).toEqual(next);
