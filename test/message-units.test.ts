@@ -64,6 +64,38 @@ describe("outgoing message units", () => {
       message: "Fridge between 273.15 and 373.15",
       messageType: "default" as const,
     },
+    {
+      rule: false,
+      message: "Fridge between 273.15 and 373.15",
+      messageType: "default" as const,
+      template: "Notice: {severity}",
+    },
+    {
+      rule: false,
+      message: "Check door 2; sensor 283.15 K",
+      messageType: "custom" as const,
+      template: "Notice: {severity}",
+    },
+    {
+      rule: false,
+      message: "Check door 2; sensor 283.15 K",
+      messageType: "custom" as const,
+      template: "Notice: {message}",
+    },
+    {
+      rule: false,
+      message: "Fridge between 273.15 and 373.15",
+      messageType: "default" as const,
+      template: "Notice: {severity}",
+      speechTemplate: "{message}",
+    },
+    {
+      rule: false,
+      message: "Fridge between 273.15 and 373.15",
+      messageType: "default" as const,
+      template: "{message}",
+      speechTemplate: "Notice: {severity}",
+    },
     // Custom text can look exactly like a generated sentence.
     {
       rule: false,
@@ -86,8 +118,19 @@ describe("outgoing message units", () => {
     },
     { rule: true, message: "Difference 5 K; coolant 95 °C; roll 0.4 rad" },
   ])(
-    "preserves rule=$rule message '$message' and sends a separate condition for every transport",
-    async ({ rule, message, withCondition = !rule, messageType }) => {
+    "renders rule=$rule type=$messageType template=$template speech=$speechTemplate for every transport",
+    async ({
+      rule,
+      message,
+      withCondition = !rule,
+      messageType,
+      template,
+      speechTemplate = template,
+    }) => {
+      const includesMessage =
+        !template?.trim() || template.includes("{message}");
+      const speechIncludesMessage =
+        !speechTemplate?.trim() || speechTemplate.includes("{message}");
       const database = new AlertDatabase();
       const bodies: string[] = [];
       vi.stubGlobal(
@@ -163,14 +206,22 @@ describe("outgoing message units", () => {
           },
           [...transports.keys()],
           now,
-          { soundEnabled: false, speechEnabled: true },
+          {
+            soundEnabled: false,
+            speechEnabled: true,
+            speechTemplate,
+          },
         )!;
         if (messageType === "default") {
           const condition = "Condition: 0–100 °C · Reading: 10 °C";
           for (const template of [
             undefined,
+            "",
+            "   ",
             "Notice: {message}",
             "Notice: {name}",
+            "Fixed notice",
+            "{location}",
           ]) {
             const body = renderAlert(alert, template, "Fridge", condition).body;
             const speech = renderSpeechText(
@@ -181,7 +232,15 @@ describe("outgoing message units", () => {
             );
             for (const rendered of [body, speech]) {
               expect(rendered).not.toContain(message);
-              expect(rendered.split(condition)).toHaveLength(2);
+              if (!template?.trim() || template.includes("{message}")) {
+                expect(rendered.split(condition)).toHaveLength(2);
+              } else {
+                expect(rendered).toBe(
+                  template
+                    .replace("{name}", "Fridge")
+                    .replace("{location}", ""),
+                );
+              }
             }
           }
           expect(renderSpeechText(alert, "Fridge", "resolve", condition)).toBe(
@@ -207,25 +266,36 @@ describe("outgoing message units", () => {
           database,
           transports,
           undefined,
-          { unitMetadata },
+          {
+            unitMetadata,
+            messageTemplates: template
+              ? new Map([...transports.keys()].map((id) => [id, template]))
+              : undefined,
+          },
         );
         await scheduler.runOnce(now);
         expect(bodies).toHaveLength(5);
         for (const body of bodies) {
-          if (messageType === "default") expect(body).not.toContain(message);
+          if (messageType === "default" || !includesMessage)
+            expect(body).not.toContain(message);
           else expect(body).toContain(message);
-          if (withCondition)
+          if (withCondition && includesMessage)
             expect(body).toContain("Condition: 0–100 °C · Reading: 10 °C");
           else expect(body).not.toContain("Condition:");
+          if (!includesMessage) expect(body).toContain("Notice: alarm");
         }
-        if (messageType === "default")
+        if (!speechIncludesMessage)
+          expect(JSON.stringify(announce.mock.calls)).toContain(
+            "Notice: alarm",
+          );
+        if (messageType === "default" || !speechIncludesMessage)
           expect(JSON.stringify(announce.mock.calls)).not.toContain(message);
         else expect(JSON.stringify(announce.mock.calls)).toContain(message);
-        if (withCondition)
+        if (withCondition && speechIncludesMessage)
           expect(JSON.stringify(announce.mock.calls)).toContain(
             "Condition: 0–100 °C · Reading: 10 °C",
           );
-        if (!withCondition)
+        if (!withCondition || !speechIncludesMessage)
           expect(JSON.stringify(announce.mock.calls)).not.toContain(
             "Condition:",
           );

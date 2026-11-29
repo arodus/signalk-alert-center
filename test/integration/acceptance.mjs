@@ -348,6 +348,13 @@ const configurationWithTestService = {
       server: "http://notifier-mock:8080",
       topic: "manual-test",
     },
+    {
+      name: "Acceptance template",
+      type: "ntfy",
+      server: "http://notifier-mock:8080",
+      topic: "template-test",
+      messageTemplate: "Notice: {severity}",
+    },
   ],
 };
 await json(`${signalkUrl}/skServer/plugins/signalk-alert-center/config`, {
@@ -512,7 +519,7 @@ await json(
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
       enabled: true,
-      notifierIds: ["Acceptance ntfy"],
+      notifierIds: ["Acceptance ntfy", "Acceptance template"],
       activationDelaySeconds: 0,
     }),
   },
@@ -551,6 +558,15 @@ await eventually(
         !request.body.includes(defaultOccurrence.message),
     ),
   "default zone delivery did not replace the generated sentence with its condition",
+);
+await eventually(
+  () => json(`${mockUrl}/requests`),
+  (requests) =>
+    requests.some(
+      (request) =>
+        request.url === "/template-test" && request.body === "Notice: alarm",
+    ),
+  "notifier template without {message} received unrequested content",
 );
 await json(`${signalkUrl}/plugins/signalk-test-fixture/zones`, {
   method: "POST",

@@ -96,9 +96,12 @@ describe("TelegramTransport", () => {
     expect(JSON.parse(fetchMock.mock.calls[0][1].body).text).toBe(
       "Ancla: Garreando {severity} · 21:46–22:03 (cleared)",
     );
-    expect(renderAlert(alert, "{clearedLocalTime}")).toEqual(
-      renderAlert(alert),
-    );
+    // An explicit template can render empty before clear; do not add the
+    // default message (or its condition) when the template omitted it.
+    expect(renderAlert(alert, "{clearedLocalTime}")).toMatchObject({
+      title: "",
+      body: "",
+    });
   });
 
   it("classifies Telegram rate limits as retryable", async () => {

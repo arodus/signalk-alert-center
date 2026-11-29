@@ -137,7 +137,7 @@ export function renderSpeechText(
     (_match, token: string) => values[token] ?? "",
   );
   const speech = rendered.replace(/\s+/g, " ").trim().slice(0, 500);
-  return condition && (!defaultZoneMessage || !template.includes("{message}"))
+  return condition && !defaultZoneMessage && template.includes("{message}")
     ? `${speech}. ${condition}`
     : speech;
 }

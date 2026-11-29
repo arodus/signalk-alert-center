@@ -344,8 +344,10 @@ values and unit. Stored thresholds and original messages are never converted.
 Outgoing notifications and Wyoming speech include the condition separately, using
 the server's global unit preset and path overrides; a browser's personal preset
 may differ. Existing service/speech templates render the condition for classified
-default messages and preserve custom text; no condition or value placeholders are
-added. If unit-settings endpoints are
+default messages and preserve custom text. Templates without `{message}` do not
+include the condition automatically, including speech templates. Empty template
+settings use the built-in default; a configured template that renders empty stays
+empty. No condition or value placeholders are added. If unit-settings endpoints are
 unavailable, explicit metadata conversions or the Kelvin-to-Celsius fallback apply.
 Removing thresholds clears current badges but retains history, snapshots and policy.
 

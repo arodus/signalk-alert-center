@@ -62,7 +62,8 @@ export function renderAlert(
       minute: "2-digit",
       hourCycle: "h23",
     });
-  const customBody = template
+  const selectedTemplate = template?.trim() || undefined;
+  const customBody = selectedTemplate
     ?.replace(
       /\{(name|severity|message|location|path|state|localTime|clearedLocalTime)\}/g,
       (token) => {
@@ -90,12 +91,13 @@ export function renderAlert(
     )
     .trim();
   return {
-    title: customBody ? "" : title,
+    title: customBody !== undefined ? "" : title,
     body:
       condition &&
-      (!defaultZoneMessage || (customBody && !template?.includes("{message}")))
-        ? `${customBody || defaultBody}\n${condition}`
-        : customBody || defaultBody,
+      !defaultZoneMessage &&
+      (!selectedTemplate || selectedTemplate.includes("{message}"))
+        ? `${customBody ?? defaultBody}\n${condition}`
+        : (customBody ?? defaultBody),
     ...(condition ? { condition } : {}),
     severity: alert.maxSeverity,
     occurredAt: alert.firstSeenAt,
