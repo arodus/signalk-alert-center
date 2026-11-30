@@ -5,10 +5,19 @@ Versioning while it remains pre-1.0.
 
 ## [Unreleased]
 
-- Recover current legacy alerts after ingestion gaps, refresh the Alerts view on reconnect, and show the current notification or live zone state while history catches up.
+## [0.11.2] - 2026-11-30
 
-- Show native default zone messages as formatted conditions and readings in display units; preserve custom messages unchanged with the condition shown separately. Notifier and speech templates without `{message}` do not automatically include a condition. New receipt snapshots keep message classification and conditions stable in history and queued deliveries after zone edits. Existing generated-zone snapshots remain readable; older records without snapshots stay message-only. No configuration change, database migration, or new placeholders are required.
-- The Alerts table shows a dash for notification-only paths and marks missing zone or previously observed readings as unavailable.
+### Upgrade and rollback
+
+Upgrading from 0.11.1 requires no configuration changes, special backup, or database migration. Both versions use schema 6. New zone snapshots retain the condition and message classification at receipt. Existing snapshots remain readable. Older history and queued deliveries without captured conditions keep their original messages.
+
+To roll back, reinstall 0.11.1 with the existing database and configuration. It ignores the additional snapshot fields. A package downgrade was not tested.
+
+### Fixes
+
+- The Alerts view refreshes on reconnect and shows the current Signal K notification state for a zone. If no state is available, a fresh reading can supply the displayed zone state. Missed active notifications are reconciled into history. [#152](https://github.com/arodus/signalk-alert-center/pull/152)
+- The Alerts table shows a dash for notification-only paths, `Unavailable` for a missing expected reading, and `Stale` for a timed-out reading. [#150](https://github.com/arodus/signalk-alert-center/pull/150)
+- Default zone messages show conditions and readings in display units. Custom messages keep their wording. Notifier and speech templates without `{message}` keep their configured output. [#149](https://github.com/arodus/signalk-alert-center/pull/149)
 
 ## [0.11.1] - 2026-11-28
 
