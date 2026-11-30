@@ -3,14 +3,21 @@ name: CI
 on:
   workflow_call:
   pull_request:
+  schedule:
+    - cron: "17 3 * * *"
   push:
     branches: [main]
 
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   quality:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -31,16 +38,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - signalk: cr.signalk.io/signalk/signalk-server:v2.31.1
-            experimental: false
-          - signalk: cr.signalk.io/signalk/signalk-server:v2.38.0
-            experimental: false
-          - signalk: cr.signalk.io/signalk/signalk-server:latest
-            experimental: true
-    continue-on-error: ${{ matrix.experimental }}
+        version: ${{ fromJSON(github.event_name == 'schedule' && '["latest"]' || '["v2.31.1","v2.38.0"]') }}
     env:
-      SIGNALK_SERVER_IMAGE: ${{ matrix.signalk }}
+      SIGNALK_SERVER_IMAGE: cr.signalk.io/signalk/signalk-server:${{ matrix.version }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -53,8 +53,16 @@ jobs:
       - run: npm run test:security
       - if: always()
         run: docker compose -f docker-compose.acceptance.yml down -v --remove-orphans
+      - name: Test native timeout compatibility
+        if: matrix.version == 'v2.38.0'
+        timeout-minutes: 15
+        run: npm run test:native-timeouts
+      - name: Clean up native timeout environment
+        if: always() && matrix.version == 'v2.38.0'
+        run: docker compose -p alert-center-native-timeouts -f docker-compose.acceptance.yml down -v --remove-orphans
 
   browser-and-restart:
+    if: github.event_name != 'schedule'
     # Playwright 1.55 supports Ubuntu 24.04, not the newer ubuntu-latest image.
     runs-on: ubuntu-24.04
     steps:
@@ -76,6 +84,7 @@ jobs:
       - run: npm run test:restart
 
   core-alerts:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
