@@ -7,8 +7,6 @@ export interface SignalKNotificationInput {
   source?: string;
   sourceTimestamp?: Date;
   messageSample?: MessageSample;
-  /** Other sources' values the snapshot holds for this path under `values`. */
-  otherSources?: Array<{ source: string; value: unknown }>;
 }
 
 type UnknownRecord = Record<string, unknown>;
@@ -110,18 +108,26 @@ export function* iterateSnapshotNotificationEntries(
     if (Object.prototype.hasOwnProperty.call(node, "value") && suffix) {
       const source =
         typeof node.$source === "string" ? node.$source : undefined;
-      const otherSources = Object.entries(asRecord(node.values) ?? {})
-        .filter(([candidate]) => candidate !== source)
-        .map(([candidate, entry]) => ({
-          source: candidate,
-          value: asRecord(entry)?.value,
-        }));
+      const path = `notifications.${suffix}`;
+      for (const [other, raw] of Object.entries(asRecord(node.values) ?? {})) {
+        const entry = asRecord(raw);
+        if (
+          other !== source &&
+          entry &&
+          Object.prototype.hasOwnProperty.call(entry, "value")
+        )
+          yield {
+            path,
+            source: other,
+            value: entry.value,
+            sourceTimestamp: parseTimestamp(entry.timestamp),
+          };
+      }
       yield {
-        path: `notifications.${suffix}`,
+        path,
         value: node.value,
         source,
         sourceTimestamp: parseTimestamp(node.timestamp),
-        ...(otherSources.length ? { otherSources } : {}),
       };
       return;
     }

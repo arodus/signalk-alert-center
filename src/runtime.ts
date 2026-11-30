@@ -145,6 +145,7 @@ interface PropertyValueApp {
 
 interface DefinitionView extends AlertDefinitionRecord {
   reportedNormal?: boolean;
+  reportedClear?: boolean;
   description?: string;
   zone?: string;
   oneTime: boolean;
@@ -156,6 +157,8 @@ interface DefinitionView extends AlertDefinitionRecord {
 
 export class AlertCenterRuntime {
   // Live normal reports are rebuilt from the server snapshot on each start.
+  private legacySnapshotNeeded = false;
+  private readonly clearedDefinitions = new Set<string>();
   private readonly normalSources = new Map<string, Set<string | undefined>>();
   private database?: AlertDatabase;
   private scheduler?: DeliveryScheduler;
@@ -1025,7 +1028,10 @@ export class AlertCenterRuntime {
         ...entry,
         messageSample: captureMessageSample(this.app, entry),
       };
-      if (this.ingestionQueue.enqueue(sampled) === "rejected") rejected += 1;
+      if (this.ingestionQueue.enqueue(sampled) === "rejected") {
+        rejected += 1;
+        if (entry.kind !== "core") this.legacySnapshotNeeded = true;
+      }
     }
     if (
       rejected > 0 &&
@@ -1044,7 +1050,7 @@ export class AlertCenterRuntime {
     if (
       this.ingestionImmediate ||
       !this.database ||
-      this.ingestionQueue.depth === 0
+      (this.ingestionQueue.depth === 0 && !this.legacySnapshotNeeded)
     )
       return;
     const generation = this.runtimeGeneration;
@@ -1064,10 +1070,12 @@ export class AlertCenterRuntime {
       try {
         if (this.ingestEntry(entry, new Date(), false)) persisted += 1;
       } catch (error) {
+        if (entry.kind !== "core") this.legacySnapshotNeeded = true;
         this.reportAsyncError("Could not ingest Signal K notification", error);
       }
     }
     try {
+      if (this.ingestionQueue.depth === 0) persisted += this.recoverLegacyGap();
       if (persisted > 0) this.afterIngestionBatch();
     } catch (error) {
       this.reportAsyncError("Could not schedule ingested notifications", error);
@@ -1330,14 +1338,44 @@ export class AlertCenterRuntime {
     const wasNormal = this.normalSources.has(definitionId);
     const sources =
       this.normalSources.get(definitionId) ?? new Set<string | undefined>();
-    for (const { source, value } of [...(entry.otherSources ?? []), entry]) {
-      const state = (value as { state?: unknown } | null)?.state;
-      if (normalizeSeverity(state) === "normal") sources.add(source);
-      else sources.delete(source);
-    }
+    const wasCleared = this.clearedDefinitions.has(definitionId);
+    const state = (entry.value as { state?: unknown } | null)?.state;
+    if (normalizeSeverity(state) === "normal") sources.add(entry.source);
+    else sources.delete(entry.source);
+    if (entry.value === null || state === "cleared")
+      this.clearedDefinitions.add(definitionId);
+    else this.clearedDefinitions.delete(definitionId);
     if (sources.size) this.normalSources.set(definitionId, sources);
     else this.normalSources.delete(definitionId);
-    return wasNormal !== Boolean(sources.size);
+    return (
+      wasNormal !== Boolean(sources.size) ||
+      wasCleared !== this.clearedDefinitions.has(definitionId)
+    );
+  }
+
+  private legacySnapshot() {
+    return iterateSnapshotNotificationEntries(
+      this.app.getPath(`${this.app.selfContext}.notifications`),
+    );
+  }
+
+  private ingestSnapshotEntry(entry: SignalKNotificationInput): void {
+    this.ingestEntry(
+      { ...entry, messageSample: captureMessageSample(this.app, entry) },
+      new Date(),
+      false,
+    );
+  }
+
+  private recoverLegacyGap(): number {
+    if (!this.legacySnapshotNeeded) return 0;
+    this.legacySnapshotNeeded = false;
+    let recovered = 0;
+    for (const entry of this.legacySnapshot()) {
+      this.ingestSnapshotEntry(entry);
+      recovered++;
+    }
+    return recovered;
   }
 
   private async reconcileStartup(generation: number): Promise<void> {
@@ -1377,17 +1415,10 @@ export class AlertCenterRuntime {
         );
       }
     }
-    const entries = iterateSnapshotNotificationEntries(
-      this.app.getPath(`${this.app.selfContext}.notifications`),
-    );
     let snapshotEntries = 0;
-    for (const entry of entries) {
+    for (const entry of this.legacySnapshot()) {
       if (!this.database || generation !== this.runtimeGeneration) return;
-      // Only the latest writer is ingested. Other sources whose own value in the
-      // tree is still active must not be closed as missing.
-      for (const other of entry.otherSources ?? [])
-        this.markSeenIfActive(entry.path, other.value, other.source);
-      this.ingestEntry(entry, new Date(), false);
+      this.ingestSnapshotEntry(entry);
       snapshotEntries += 1;
       if (snapshotEntries % 50 === 0)
         await new Promise<void>((resolve) => setImmediate(resolve));
@@ -1403,6 +1434,7 @@ export class AlertCenterRuntime {
       await new Promise<void>((resolve) => setImmediate(resolve));
       if (!this.database || generation !== this.runtimeGeneration) return;
     }
+    this.recoverLegacyGap();
     snapshotEntries += this.coreStartupSnapshot?.length ?? 0;
     this.coreStartupSnapshot = undefined;
     const queuedCount = this.ingestionQueue.stats().received;
@@ -1441,6 +1473,7 @@ export class AlertCenterRuntime {
     const stats = this.db().definitionStats(definition.id);
     return {
       ...definition,
+      reportedClear: this.clearedDefinitions.has(definition.id) || undefined,
       reportedNormal: this.normalSources.has(definition.id) || undefined,
       description:
         typeof metadata.description === "string"
@@ -1834,6 +1867,7 @@ export class AlertCenterRuntime {
         const result = this.db().deleteDefinition(id);
         if (result === "deleted") {
           this.normalSources.delete(id);
+          this.clearedDefinitions.delete(id);
           this.scheduleNextWake();
           this.scheduleNextActivation();
           this.scheduleNextDelivery();
@@ -2328,8 +2362,11 @@ export class AlertCenterRuntime {
         subscribe: subscriptions,
       },
       unsubscribes,
-      (error: unknown) =>
-        this.reportAsyncError("Notification subscription failed", error),
+      (error: unknown) => {
+        this.legacySnapshotNeeded = true;
+        this.reportAsyncError("Notification subscription failed", error);
+        if (!this.reconcilingStartup) this.scheduleIngestionDrain();
+      },
       handler,
     );
     // The notification subscription does not see sensor metadata. Observe the
@@ -2595,6 +2632,8 @@ export class AlertCenterRuntime {
     this.reconcilingStartup = false;
     this.ingestionQueue.clear();
     this.normalSources.clear();
+    this.clearedDefinitions.clear();
+    this.legacySnapshotNeeded = false;
     this.unsubscribe?.();
     this.unsubscribe = undefined;
     this.clearServiceHealthNotifications();

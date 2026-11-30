@@ -46,6 +46,10 @@ async function mockDashboard(page: Page) {
     window.EventSource = class extends EventTarget {
       constructor() {
         super();
+        for (const type of ["open", "error"])
+          document.addEventListener("test-alert-" + type, () =>
+            this.dispatchEvent(new Event(type)),
+          );
         document.addEventListener("test-alert-change", () =>
           this.dispatchEvent(new Event("change")),
         );
@@ -664,4 +668,65 @@ test("discards history from the previous search before the debounce expires", as
   await expect(page.locator("#alert-history-list")).toContainText(
     "No alert updates found",
   );
+});
+
+test("reloads a fridge occurrence raised while the event stream was disconnected", async ({
+  page,
+}) => {
+  const path = "notifications.environment.refrigerator.temperature";
+  const definition = { ...definitions[0], pathPattern: path, name: "Fridge" };
+  const prior = {
+    ...occurrences[1],
+    definitionId: definition.id,
+    path,
+    occurrenceNumber: 82,
+  };
+  const current = {
+    ...prior,
+    id: "fridge-83",
+    occurrenceNumber: 83,
+    state: "active",
+    currentSeverity: "alert",
+    message: "Fridge above 6 °C",
+  };
+  let raised = false;
+  await page.route(`**${plugin}/definitions?*`, (route) =>
+    route.fulfill({ json: { items: [definition] } }),
+  );
+  await page.route(`**${plugin}/occurrences?*`, (route) => {
+    const activeOnly =
+      new URL(route.request().url()).searchParams.get("state") === "active";
+    return route.fulfill({
+      json: {
+        items: [...(raised ? [current] : []), ...(activeOnly ? [] : [prior])],
+      },
+    });
+  });
+  for (const item of [prior, current])
+    await page.route(`**${plugin}/occurrences/${item.id}`, (route) =>
+      route.fulfill({ json: item }),
+    );
+  await page.goto("/signalk-alert-center/");
+  const row = page.locator(`tr[data-definition-id="${definition.id}"]`);
+  await expect(row.locator(".alert-state-cell")).toHaveText("unknown");
+  await row.click();
+  await expect(page.locator("#drawer-body .is-selected")).toContainText(
+    "Occurrence 82",
+  );
+  await page.evaluate(() =>
+    document.dispatchEvent(new Event("test-alert-error")),
+  );
+  raised = true;
+  await page.evaluate(() =>
+    document.dispatchEvent(new Event("test-alert-open")),
+  );
+  await expect(row.locator(".alert-state-cell")).toHaveText("alert");
+  await expect(page.locator("#drawer-body .is-selected")).toContainText(
+    "Occurrence 83",
+  );
+  await expect(
+    page
+      .locator("#drawer-body [data-recent-occurrence-id]")
+      .filter({ hasText: "Occurrence 82" }),
+  ).toContainText("cleared");
 });

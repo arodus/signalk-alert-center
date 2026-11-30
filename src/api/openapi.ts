@@ -1035,6 +1035,11 @@ export function getAlertCenterOpenApi() {
             metadata: { type: "object", additionalProperties: true },
             zone: { type: "string" },
             oneTime: { type: "boolean" },
+            reportedClear: {
+              type: "boolean",
+              description:
+                "An explicit legacy clear has been observed for this definition in this session.",
+            },
             reportedNormal: {
               type: "boolean",
               description:

@@ -15,6 +15,8 @@ const state = {
   deliveryAttempts: [],
   selectedOccurrence: undefined,
   selectedDefinition: undefined,
+  drawerRevision: 0,
+  followDefinition: false,
   selectedDelivery: undefined,
   loading: false,
   view: undefined,
@@ -698,7 +700,9 @@ function renderDefinitions() {
               : item.reportedNormal
                 ? "Signal K reports normal"
                 : definitionZones(item).length
-                  ? "Configured zone with no active alert reported by Signal K"
+                  ? status === "unknown"
+                    ? "No current notification state confirmed"
+                    : "No active occurrence"
                   : hasHistory
                     ? "No active alert has been recorded"
                     : "No alert has been recorded for this definition";
@@ -716,7 +720,7 @@ function renderDefinitions() {
   document.querySelectorAll("[data-definition-id]").forEach((row) => {
     const open = () =>
       row.dataset.occurrenceId
-        ? openOccurrence(row.dataset.occurrenceId)
+        ? openOccurrence(row.dataset.occurrenceId, true)
         : openDefinition(row.dataset.definitionId);
     row.addEventListener("click", (event) => {
       if (!event.target.closest("button")) open();
@@ -745,9 +749,11 @@ function definitionStatus({ definition, active, latest }) {
   if (latest?.coreAlert) return occurrenceState(latest);
   return active
     ? latest.currentSeverity
-    : definition.reportedNormal || definitionZones(definition).length
+    : definition.reportedNormal
       ? "normal"
-      : "inactive";
+      : !definition.reportedClear && definitionZones(definition).length
+        ? "unknown"
+        : "inactive";
 }
 
 function audioWasSkipped(item) {
@@ -1168,6 +1174,9 @@ function connectLiveUpdates() {
   events.addEventListener("open", () => {
     clearInterval(fallbackTimer);
     fallbackTimer = undefined;
+    scheduleReload();
+    if (state.followDefinition && state.selectedDefinition)
+      void openDefinition(state.selectedDefinition);
   });
   events.addEventListener("error", enableFallbackPolling);
 }
@@ -1315,6 +1324,8 @@ function ruleDetails(definition) {
 async function openDefinition(id) {
   const definition = state.definitions.find((item) => item.id === id);
   if (!definition) return;
+  const revision = ++state.drawerRevision;
+  state.followDefinition = true;
   elements.drawerTitle.textContent = definition.name ?? definition.pathPattern;
   state.selectedDefinition = id;
   syncDrawerDelivery();
@@ -1329,8 +1340,11 @@ async function openDefinition(id) {
           `/occurrences?definitionId=${encodeURIComponent(id)}&limit=5`,
         );
     const recent = pageItems(page);
-    if (recent.length) return openOccurrence(recent[0].id);
+    if (revision !== state.drawerRevision) return;
+    const current = recent.find((item) => item.state === "active") ?? recent[0];
+    if (current) return openOccurrence(current.id, true);
     await loadDisplayUnits(definition);
+    if (revision !== state.drawerRevision) return;
     state.selectedOccurrence = undefined;
     state.selectedDefinition = id;
     elements.drawerBody.innerHTML = `<p class="cell-detail">${escapeHtml(definition.pathPattern)}</p><dl class="detail-grid"><div><dt>Status</dt><dd>Never fired</dd></div><div><dt>Last fired</dt><dd>—</dd></div><div><dt>Origin</dt><dd>${escapeHtml(definitionOrigin(definition.sourceType))}</dd></div></dl>${definitionZones(definition).length ? `<section class="drawer-zones"><h3>Defined zones</h3><div class="zone-ranges">${zoneBadges(definition)}</div></section>` : ""}${ruleDetails(definition)}${recentOccurrencesMarkup([], undefined)}<div class="drawer-actions">${drawerPolicyActions(definition)}</div>`;
@@ -1344,7 +1358,9 @@ async function openDefinition(id) {
     showError(error);
   }
 }
-async function openOccurrence(id) {
+async function openOccurrence(id, followDefinition = false) {
+  const revision = ++state.drawerRevision;
+  state.followDefinition = followDefinition;
   try {
     const occurrence = await api(`/occurrences/${encodeURIComponent(id)}`);
     const definition = state.definitions.find(
@@ -1355,6 +1371,7 @@ async function openOccurrence(id) {
     );
     const recent = pageItems(recentPage);
     await loadDisplayUnits(definition);
+    if (revision !== state.drawerRevision) return;
     state.selectedOccurrence = id;
     state.selectedDefinition = occurrence.definitionId;
     state.eventCursor = undefined;
@@ -1376,12 +1393,14 @@ async function openOccurrence(id) {
 }
 async function loadEvents(append) {
   if (!state.selectedOccurrence) return;
+  const revision = state.drawerRevision;
   const params = new URLSearchParams({ limit: "20" });
   if (append && state.eventCursor) params.set("cursor", state.eventCursor);
   try {
     const page = await api(
       `/occurrences/${encodeURIComponent(state.selectedOccurrence)}/events?${params}`,
     );
+    if (revision !== state.drawerRevision) return;
     const html = pageItems(page)
       .map(
         (event) =>
@@ -1398,6 +1417,8 @@ async function loadEvents(append) {
   }
 }
 function closeDrawer() {
+  state.drawerRevision++;
+  state.followDefinition = false;
   elements.drawer.classList.remove("is-open");
   elements.drawer.setAttribute("aria-hidden", "true");
   elements.backdrop.hidden = true;
