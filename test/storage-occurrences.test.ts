@@ -36,6 +36,18 @@ describe("occurrence storage", () => {
     return result;
   };
 
+  it("can record the next occurrence after retention removes an older one", () => {
+    const db = database();
+    const clear = active({ state: "cleared", severity: "normal" });
+    const old = new Date("2025-01-01");
+    db.ingest(active(), [], old);
+    db.ingest(clear, [], old);
+    db.ingest(active(), []);
+    db.ingest(clear, []);
+    db.pruneOccurrences(new Date("2025-01-02"), 100);
+    expect(db.ingest(active(), [])?.occurrenceNumber).toBe(3);
+  });
+
   it("migrates receipt samples transactionally without inventing old values and survives restart", () => {
     const directory = mkdtempSync(join(tmpdir(), "message-samples-"));
     directories.push(directory);

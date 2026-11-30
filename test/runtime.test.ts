@@ -1556,6 +1556,95 @@ describe("AlertCenterRuntime", () => {
       }
     });
 
+    it("recovers a missing secondary fridge notification at startup and after a rejected update", async () => {
+      const source = "self.notificationhandler";
+      const path = "notifications.environment.refrigerator.temperature";
+      const value = { state: "warn", message: "Fridge above 6 °C" };
+      const values: Record<string, unknown> = { [source]: { value } };
+      const model = {
+        environment: {
+          refrigerator: {
+            temperature: {
+              value: { state: "normal" },
+              $source: "other",
+              values,
+            },
+          },
+        },
+      };
+      const context = start(model, 0, { queueLimit: 10, batchSize: 1 });
+      context.run();
+      try {
+        await graceEnded(context.app);
+        const db = context.database();
+        const fridge = () =>
+          db.listOccurrences().filter((row) => row.path === path);
+        expect(fridge()).toHaveLength(1);
+        const original = fridge()[0].id;
+        const initial = db
+          .listDeliveries()
+          .filter((row) => row.alertId === original);
+        expect(initial).toHaveLength(1);
+        for (let pass = 0; pass < 3; pass++) {
+          for (let i = 0; i < 12; i++)
+            context.publish(`notifications.burst.${i}`, "burst");
+          values[source] = { value: pass === 0 ? null : value };
+          context.publish(path, source);
+          await vi.waitFor(() =>
+            expect(
+              fridge().filter((row) => row.currentState === "active"),
+            ).toHaveLength(pass === 0 ? 0 : 1),
+          );
+          await vi.waitFor(() =>
+            expect(context.runtime.status().ingestion.depth).toBe(0),
+          );
+        }
+        expect(fridge()).toHaveLength(2);
+        expect(db.getAlert(original).currentState).toBe("cleared");
+        const current = fridge().find((row) => row.currentState === "active")!;
+        expect(
+          db.listDeliveries().filter((row) => row.alertId === current.id),
+        ).toHaveLength(1);
+      } finally {
+        await context.runtime.stop();
+      }
+    });
+
+    it("records a live notification missing from storage when the dashboard reconnects", async () => {
+      const model: Record<string, unknown> = {};
+      const context = start(model, 0);
+      context.run();
+      try {
+        await graceEnded(context.app);
+        model.environment = {
+          refrigerator: {
+            temperature: {
+              $source: "self.notificationhandler",
+              value: { state: "warn", message: "Warm fridge" },
+            },
+          },
+        };
+        const connect = () =>
+          (
+            context.runtime as unknown as {
+              subscribeChanges(listener: () => void): () => void;
+            }
+          ).subscribeChanges(() => {});
+        const close = connect();
+        await vi.waitFor(() =>
+          expect(context.database().listOccurrences()).toHaveLength(1),
+        );
+        close();
+        const disconnect = connect();
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        expect(context.database().listOccurrences()).toHaveLength(1);
+        expect(context.database().listDeliveries()).toHaveLength(1);
+        disconnect();
+      } finally {
+        await context.runtime.stop();
+      }
+    });
+
     it("counts a republish the full ingestion queue rejected as present", async () => {
       const context = start({}, 1, { queueLimit: 10, batchSize: 1 });
       const [stale] = seed(context.filename, [

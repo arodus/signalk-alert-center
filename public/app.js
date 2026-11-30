@@ -15,6 +15,8 @@ const state = {
   deliveryAttempts: [],
   selectedOccurrence: undefined,
   selectedDefinition: undefined,
+  drawerRevision: 0,
+  followDefinition: false,
   selectedDelivery: undefined,
   loading: false,
   view: undefined,
@@ -380,8 +382,50 @@ function zoneBadges(definition) {
 }
 
 const displayMetadata = new Map();
+const liveZoneStates = new Map();
+let zoneRenderFrame;
+function updateZoneStates() {
+  let changed = false;
+  for (const definition of state.definitions) {
+    if (!definitionZones(definition).length || definition.sourceType === "rule")
+      continue;
+    const status = liveZoneStatus(definition);
+    const previous = liveZoneStates.get(definition.id);
+    if (
+      previous?.state !== status?.state ||
+      previous?.origin !== status?.origin
+    ) {
+      if (status) liveZoneStates.set(definition.id, status);
+      else liveZoneStates.delete(definition.id);
+      changed = true;
+    }
+  }
+  if (changed && !zoneRenderFrame)
+    zoneRenderFrame = requestAnimationFrame(() => {
+      zoneRenderFrame = undefined;
+      renderDefinitions();
+    });
+}
+
+function liveZoneStatus(definition) {
+  const notification = liveValues.values.get(definition.pathPattern);
+  const state = notification?.value?.state;
+  if (!notification?.timedOut && severityOrder.includes(state))
+    return { origin: "notification", state };
+  if (!notification?.timedOut && notification?.value === null)
+    return { origin: "notification", state: "inactive" };
+  if (definition.reportedNormal || definition.reportedClear) return undefined;
+  const reading = liveValues.values.get(
+    definition.pathPattern.replace(/^notifications\./, ""),
+  );
+  if (reading?.timedOut || reading?.unavailable) return undefined;
+  const zone = matchingZone(definitionZones(definition), reading?.value);
+  if (zone === undefined) return undefined;
+  return { origin: "reading", state: zone?.state ?? "normal" };
+}
 const liveValues = new AlertLiveValues(
   () => {
+    updateZoneStates();
     renderLiveValues();
     AlertTheme.setSignalKMode(liveValues.values.get("environment.mode")?.value);
   },
@@ -497,10 +541,10 @@ function renderLiveValues() {
       (item) => item.id === summary.dataset.summaryOccurrence,
     );
     const condition = row.querySelector(".alert-condition");
-    condition.textContent = displayedCondition(
-      occurrence,
-      Boolean(row.dataset.occurrenceId),
-    );
+    condition.textContent =
+      !row.dataset.occurrenceId && liveZoneStates.has(definition.id)
+        ? ""
+        : displayedCondition(occurrence, Boolean(row.dataset.occurrenceId));
     condition.hidden = !condition.textContent;
   }
 }
@@ -623,13 +667,19 @@ function renderDefinitions() {
       return [
         {
           definition,
+          liveZone: liveZoneStates.get(definition.id),
           occurrence: undefined,
           latest: occurrences[0],
           active: false,
         },
       ];
     })
-    .filter((entry) => !showActive || entry.active)
+    .filter(
+      (entry) =>
+        !showActive ||
+        entry.active ||
+        severityOrder.indexOf(definitionStatus(entry)) > 0,
+    )
     .filter(
       ({ definition, active }) =>
         !showZonesActive || active || definitionZones(definition).length > 0,
@@ -683,7 +733,7 @@ function renderDefinitions() {
             const { definition: item, occurrence, active, latest } = definition;
             const hasHistory = Boolean(latest || item.fireCount);
             const alertSummary = [
-              displayedMessage(latest),
+              definition.liveZone ? undefined : displayedMessage(latest),
               item.ruleStatus,
               active && item.sourceType === "rule" ? latest.path : "",
               definitionZones(item).length
@@ -693,17 +743,24 @@ function renderDefinitions() {
               .filter(Boolean)
               .join(" · ");
             const status = definitionStatus(definition);
-            const statusTitle = active
-              ? latest.currentSeverity
-              : item.reportedNormal
-                ? "Signal K reports normal"
-                : definitionZones(item).length
-                  ? "Configured zone with no active alert reported by Signal K"
-                  : hasHistory
-                    ? "No active alert has been recorded"
-                    : "No alert has been recorded for this definition";
+            const statusTitle =
+              definition.liveZone?.origin === "notification"
+                ? "Current Signal K notification"
+                : definition.liveZone?.origin === "reading"
+                  ? "Current reading evaluated against configured zones"
+                  : active
+                    ? latest.currentSeverity
+                    : item.reportedNormal
+                      ? "Signal K reports normal"
+                      : definitionZones(item).length
+                        ? status === "unknown"
+                          ? "No current notification state confirmed"
+                          : "No active occurrence"
+                        : hasHistory
+                          ? "No active alert has been recorded"
+                          : "No alert has been recorded for this definition";
             return `<tr class="clickable-row" data-definition-id="${escapeHtml(item.id)}" ${occurrence ? `data-occurrence-id="${escapeHtml(occurrence.id)}"` : ""} tabindex="0" aria-label="Open ${escapeHtml(item.name ?? item.pathPattern)}">
-            <td data-label="Alert"><strong class="cell-title" title="${escapeHtml(item.pathPattern)}">${escapeHtml(alertName(item))}</strong><span class="cell-detail compact-detail alert-summary" data-summary-occurrence="${escapeHtml(latest?.id ?? "")}" title="${escapeHtml(alertSummary)}">${escapeHtml(alertSummary)}</span>${conditionMarkup(latest, active)}${latest?.location ? `<span class="cell-detail compact-detail alert-location">${escapeHtml(latest.location)}</span>` : ""}</td>
+            <td data-label="Alert"><strong class="cell-title" title="${escapeHtml(item.pathPattern)}">${escapeHtml(alertName(item))}</strong><span class="cell-detail compact-detail alert-summary" data-summary-occurrence="${escapeHtml(latest?.id ?? "")}" title="${escapeHtml(alertSummary)}">${escapeHtml(alertSummary)}</span>${conditionMarkup(definition.liveZone ? undefined : latest, active)}${latest?.location ? `<span class="cell-detail compact-detail alert-location">${escapeHtml(latest.location)}</span>` : ""}</td>
             <td data-label="Value" class="live-value">${escapeHtml(liveValueText(item))}</td>
             <td data-label="Age" class="live-age" title="Time since the sensor reading">${escapeHtml(liveAgeText(item))}</td>
             <td data-label="Last triggered" class="last-triggered-cell">${item.lastFiredAt ? `<time datetime="${escapeHtml(item.lastFiredAt)}">${escapeHtml(formatDate(item.lastFiredAt))}</time>` : '<span class="muted">Never</span>'}</td>
@@ -716,7 +773,7 @@ function renderDefinitions() {
   document.querySelectorAll("[data-definition-id]").forEach((row) => {
     const open = () =>
       row.dataset.occurrenceId
-        ? openOccurrence(row.dataset.occurrenceId)
+        ? openOccurrence(row.dataset.occurrenceId, true)
         : openDefinition(row.dataset.definitionId);
     row.addEventListener("click", (event) => {
       if (!event.target.closest("button")) open();
@@ -732,7 +789,7 @@ function renderDefinitions() {
   bindOccurrenceActions(elements.definitions);
   syncDrawerDelivery();
 }
-function definitionStatus({ definition, active, latest }) {
+function definitionStatus({ definition, active, latest, liveZone }) {
   if (active && latest?.coreAlert) return occurrenceState(latest);
   if (definition.sourceType === "rule")
     return definition.ruleStatus === "Rule disabled"
@@ -743,11 +800,14 @@ function definitionStatus({ definition, active, latest }) {
           ? "inactive"
           : "Never fired";
   if (latest?.coreAlert) return occurrenceState(latest);
+  if (liveZone) return liveZone.state;
   return active
     ? latest.currentSeverity
-    : definition.reportedNormal || definitionZones(definition).length
+    : definition.reportedNormal
       ? "normal"
-      : "inactive";
+      : !definition.reportedClear && definitionZones(definition).length
+        ? "unknown"
+        : "inactive";
 }
 
 function audioWasSkipped(item) {
@@ -1125,9 +1185,19 @@ async function load(preserveLoadedHistory = false) {
     elements.activeCount.textContent = activeOccurrences.length;
     elements.definitionCount.textContent = state.definitions.length;
     elements.updated.textContent = `Updated ${new Date().toLocaleTimeString()}`;
+    liveZoneStates.clear();
+    updateZoneStates();
     renderDefinitions();
     liveValues.setPaths([
       "environment.mode",
+      ...definitions
+        .filter(
+          (item) =>
+            item.sourceType !== "rule" &&
+            item.pathPattern.startsWith("notifications.") &&
+            definitionZones(item).length,
+        )
+        .map((item) => item.pathPattern),
       ...definitions
         .filter(
           (item) =>
@@ -1168,6 +1238,9 @@ function connectLiveUpdates() {
   events.addEventListener("open", () => {
     clearInterval(fallbackTimer);
     fallbackTimer = undefined;
+    scheduleReload();
+    if (state.followDefinition && state.selectedDefinition)
+      void openDefinition(state.selectedDefinition);
   });
   events.addEventListener("error", enableFallbackPolling);
 }
@@ -1315,6 +1388,8 @@ function ruleDetails(definition) {
 async function openDefinition(id) {
   const definition = state.definitions.find((item) => item.id === id);
   if (!definition) return;
+  const revision = ++state.drawerRevision;
+  state.followDefinition = true;
   elements.drawerTitle.textContent = definition.name ?? definition.pathPattern;
   state.selectedDefinition = id;
   syncDrawerDelivery();
@@ -1329,8 +1404,11 @@ async function openDefinition(id) {
           `/occurrences?definitionId=${encodeURIComponent(id)}&limit=5`,
         );
     const recent = pageItems(page);
-    if (recent.length) return openOccurrence(recent[0].id);
+    if (revision !== state.drawerRevision) return;
+    const current = recent.find((item) => item.state === "active") ?? recent[0];
+    if (current) return openOccurrence(current.id, true);
     await loadDisplayUnits(definition);
+    if (revision !== state.drawerRevision) return;
     state.selectedOccurrence = undefined;
     state.selectedDefinition = id;
     elements.drawerBody.innerHTML = `<p class="cell-detail">${escapeHtml(definition.pathPattern)}</p><dl class="detail-grid"><div><dt>Status</dt><dd>Never fired</dd></div><div><dt>Last fired</dt><dd>—</dd></div><div><dt>Origin</dt><dd>${escapeHtml(definitionOrigin(definition.sourceType))}</dd></div></dl>${definitionZones(definition).length ? `<section class="drawer-zones"><h3>Defined zones</h3><div class="zone-ranges">${zoneBadges(definition)}</div></section>` : ""}${ruleDetails(definition)}${recentOccurrencesMarkup([], undefined)}<div class="drawer-actions">${drawerPolicyActions(definition)}</div>`;
@@ -1344,7 +1422,9 @@ async function openDefinition(id) {
     showError(error);
   }
 }
-async function openOccurrence(id) {
+async function openOccurrence(id, followDefinition = false) {
+  const revision = ++state.drawerRevision;
+  state.followDefinition = followDefinition;
   try {
     const occurrence = await api(`/occurrences/${encodeURIComponent(id)}`);
     const definition = state.definitions.find(
@@ -1355,6 +1435,7 @@ async function openOccurrence(id) {
     );
     const recent = pageItems(recentPage);
     await loadDisplayUnits(definition);
+    if (revision !== state.drawerRevision) return;
     state.selectedOccurrence = id;
     state.selectedDefinition = occurrence.definitionId;
     state.eventCursor = undefined;
@@ -1376,12 +1457,14 @@ async function openOccurrence(id) {
 }
 async function loadEvents(append) {
   if (!state.selectedOccurrence) return;
+  const revision = state.drawerRevision;
   const params = new URLSearchParams({ limit: "20" });
   if (append && state.eventCursor) params.set("cursor", state.eventCursor);
   try {
     const page = await api(
       `/occurrences/${encodeURIComponent(state.selectedOccurrence)}/events?${params}`,
     );
+    if (revision !== state.drawerRevision) return;
     const html = pageItems(page)
       .map(
         (event) =>
@@ -1398,6 +1481,8 @@ async function loadEvents(append) {
   }
 }
 function closeDrawer() {
+  state.drawerRevision++;
+  state.followDefinition = false;
   elements.drawer.classList.remove("is-open");
   elements.drawer.setAttribute("aria-hidden", "true");
   elements.backdrop.hidden = true;

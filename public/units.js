@@ -75,7 +75,7 @@ function displayZone(zone, metadata = {}) {
 
 // Match Signal K Server src/zones.ts: first half-open match, equal bounds,
 // then an upper-bound fallback (2.38+). Never select by message wording.
-function selectZone(zones, value, state) {
+function matchingZone(zones, value) {
   if (
     !Number.isFinite(value) ||
     !Array.isArray(zones) ||
@@ -104,6 +104,11 @@ function selectZone(zones, value, state) {
     if (value === upper && !atUpper) atUpper = zone;
   }
   selected ??= atUpper;
+  return selected ?? null;
+}
+
+function selectZone(zones, value, state) {
+  const selected = matchingZone(zones, value);
   return selected?.state === state ? selected : undefined;
 }
 

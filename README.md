@@ -561,7 +561,12 @@ service selected for that alert.
 ## Operational notes
 
 - Alert Center reconciles core alerts and the legacy notification tree at
-  startup, then processes live updates. Missing core alerts are recorded as
+  startup, including individual sources on the same legacy path. After a legacy
+  subscription error, rejected update, or failed write, the plugin rereads the
+  current notification tree once the ingestion queue drains. Transient alerts
+  that have already disappeared cannot be reconstructed from that snapshot.
+  The dashboard reloads current occurrences when its event stream reconnects.
+  For zones without a recorded active occurrence, the dashboard reads the live notification. When the notification state is unknown, a fresh numeric reading determines the displayed zone. Sensor readings alone do not create history or trigger delivery. Dashboard connections and the zone refresh also reconcile published notifications with history. Missing core alerts are recorded as
   removed without assuming the condition recovered. Signal K does not keep
   legacy notifications across a server restart, and it starts data providers
   only after plugins. A stored active notification that no producer republishes

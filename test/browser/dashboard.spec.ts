@@ -562,6 +562,7 @@ test("tests a PagerDuty alert and resolve without overlapping clicks", async ({
   await expect(card.getByRole("status")).toContainText("resolve event");
   expect(calls).toBe(2);
   expect(operations).toEqual(["send", "resolve"]);
+  await page.unrouteAll({ behavior: "wait" });
 });
 
 test("saves a Telegram service and selects it as a default", async ({

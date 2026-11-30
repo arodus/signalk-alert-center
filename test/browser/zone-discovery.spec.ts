@@ -24,7 +24,7 @@ test("shows zones added after startup without a restart or page refresh", async 
   try {
     const row = page.locator(`tr[data-definition-id="path:${path}"]`);
     await expect(row).toBeVisible({ timeout: 4000 });
-    await expect(row).toContainText("normal");
+    await expect(row.locator(".alert-state-cell")).toHaveText("normal");
     await row.click();
     await expect(page.locator("#drawer-body")).toContainText("Defined zones");
     await page.screenshot({
