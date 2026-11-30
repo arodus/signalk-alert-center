@@ -6,6 +6,7 @@ class AlertLiveValues {
     this.authFailed = authFailed;
     this.paths = new Set();
     this.values = new Map();
+    this.valuePaths = new Set();
     this.timers = new Map();
     this.generation = 0;
     this.requests = new Map();
@@ -19,6 +20,9 @@ class AlertLiveValues {
       return;
     this.close();
     this.paths = next;
+    for (const path of this.valuePaths) {
+      if (!next.has(path)) this.valuePaths.delete(path);
+    }
     if (next.size) this.connect();
   }
   connect() {
@@ -70,6 +74,12 @@ class AlertLiveValues {
       this.reconnect = setTimeout(() => this.connect(), 5000);
     };
   }
+  readingFor(path, expected) {
+    const reading = this.values.get(path);
+    if (reading?.missing && !expected && !this.valuePaths.has(path))
+      return undefined;
+    return reading;
+  }
   async read(path, generation) {
     const request = {};
     this.requests.set(path, request);
@@ -92,21 +102,22 @@ class AlertLiveValues {
         this.socket?.readyState !== WebSocket.OPEN
       )
         return;
-      const timedOut = node?.value === null && node?.state?.timedOut === true;
-      const value = timedOut ? node.state.lastValue?.value : node?.value;
-      this.values.set(
-        path,
-        node
-          ? {
-              value: timedOut ? undefined : value,
-              timedOut,
-              unavailable: value === null || value === undefined,
-              timestamp: timedOut
-                ? node.state.lastValue?.timestamp
-                : node.timestamp,
-            }
-          : undefined,
-      );
+      if (node && Object.hasOwn(node, "value")) {
+        this.valuePaths.add(path);
+        const timedOut = node.value === null && node.state?.timedOut === true;
+        this.values.set(path, {
+          value: timedOut ? undefined : node.value,
+          timedOut,
+          unavailable: node.value === null,
+          timestamp: timedOut
+            ? node.state.lastValue?.timestamp
+            : node.timestamp,
+        });
+      } else if (response.ok || response.status === 404) {
+        this.values.set(path, { missing: true, unavailable: true });
+      } else {
+        this.values.delete(path);
+      }
     } catch {
       if (generation !== this.generation || this.requests.get(path) !== request)
         return;

@@ -441,7 +441,10 @@ function displayedMessage(item, live = false, message = item?.message) {
 function liveValueText(definition) {
   if (definition.sourceType === "rule") return "—";
   const path = definition.pathPattern.replace(/^notifications\./, "");
-  const reading = liveValues.values.get(path);
+  const reading = liveValues.readingFor(
+    path,
+    definition.sourceType === "zone" || definitionZones(definition).length > 0,
+  );
   if (!reading) return "—";
   if (reading.timedOut) return "Stale";
   if (reading.unavailable) return "Unavailable";

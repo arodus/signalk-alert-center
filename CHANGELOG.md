@@ -5,6 +5,8 @@ Versioning while it remains pre-1.0.
 
 ## [Unreleased]
 
+- The Alerts table shows a dash for notification-only paths and marks missing zone or previously observed readings as unavailable.
+
 ## [0.11.1] - 2026-11-28
 
 ### Upgrade and rollback
