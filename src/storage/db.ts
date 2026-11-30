@@ -1392,14 +1392,14 @@ export class AlertDatabase {
           return undefined;
         }
         id = randomUUID();
-        const count = this.db
+        const previous = this.db
           .prepare(
             core
-              ? "SELECT COUNT(*) AS count FROM alert_occurrences WHERE definition_id=? AND core_alert_id IS NOT NULL"
-              : "SELECT COUNT(*) AS count FROM alert_occurrences WHERE source_key=?",
+              ? "SELECT MAX(occurrence_number) AS last_number FROM alert_occurrences WHERE definition_id=? AND core_alert_id IS NOT NULL"
+              : "SELECT MAX(occurrence_number) AS last_number FROM alert_occurrences WHERE source_key=?",
           )
           .get(core ? definitionId : alert.sourceKey) as Row;
-        const occurrenceNumber = Number(count.count) + 1;
+        const occurrenceNumber = Number(previous.last_number ?? 0) + 1;
         const activeState = alert.state === "active";
         const eligibleTransportIds = transportIds.filter(
           (transportId) =>
@@ -2407,6 +2407,20 @@ export class AlertDatabase {
 
   deliveryEvents(): DeliveryRecord[] {
     return this.listDeliveries();
+  }
+
+  activeLegacyPayloads(): Map<string, string> {
+    const rows = this.db
+      .prepare(
+        "SELECT source_key, source_payload_json FROM alert_occurrences WHERE current_state='active' AND core_alert_id IS NULL",
+      )
+      .all();
+    return new Map(
+      rows.map((row) => [
+        String(row.source_key),
+        String(row.source_payload_json),
+      ]),
+    );
   }
 
   listDeliveries(): DeliveryRecord[] {

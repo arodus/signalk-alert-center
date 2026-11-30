@@ -1610,6 +1610,41 @@ describe("AlertCenterRuntime", () => {
       }
     });
 
+    it("records a live notification missing from storage when the dashboard reconnects", async () => {
+      const model: Record<string, unknown> = {};
+      const context = start(model, 0);
+      context.run();
+      try {
+        await graceEnded(context.app);
+        model.environment = {
+          refrigerator: {
+            temperature: {
+              $source: "self.notificationhandler",
+              value: { state: "warn", message: "Warm fridge" },
+            },
+          },
+        };
+        const connect = () =>
+          (
+            context.runtime as unknown as {
+              subscribeChanges(listener: () => void): () => void;
+            }
+          ).subscribeChanges(() => {});
+        const close = connect();
+        await vi.waitFor(() =>
+          expect(context.database().listOccurrences()).toHaveLength(1),
+        );
+        close();
+        const disconnect = connect();
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        expect(context.database().listOccurrences()).toHaveLength(1);
+        expect(context.database().listDeliveries()).toHaveLength(1);
+        disconnect();
+      } finally {
+        await context.runtime.stop();
+      }
+    });
+
     it("counts a republish the full ingestion queue rejected as present", async () => {
       const context = start({}, 1, { queueLimit: 10, batchSize: 1 });
       const [stale] = seed(context.filename, [

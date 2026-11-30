@@ -382,8 +382,50 @@ function zoneBadges(definition) {
 }
 
 const displayMetadata = new Map();
+const liveZoneStates = new Map();
+let zoneRenderFrame;
+function updateZoneStates() {
+  let changed = false;
+  for (const definition of state.definitions) {
+    if (!definitionZones(definition).length || definition.sourceType === "rule")
+      continue;
+    const status = liveZoneStatus(definition);
+    const previous = liveZoneStates.get(definition.id);
+    if (
+      previous?.state !== status?.state ||
+      previous?.origin !== status?.origin
+    ) {
+      if (status) liveZoneStates.set(definition.id, status);
+      else liveZoneStates.delete(definition.id);
+      changed = true;
+    }
+  }
+  if (changed && !zoneRenderFrame)
+    zoneRenderFrame = requestAnimationFrame(() => {
+      zoneRenderFrame = undefined;
+      renderDefinitions();
+    });
+}
+
+function liveZoneStatus(definition) {
+  const notification = liveValues.values.get(definition.pathPattern);
+  const state = notification?.value?.state;
+  if (!notification?.timedOut && severityOrder.includes(state))
+    return { origin: "notification", state };
+  if (!notification?.timedOut && notification?.value === null)
+    return { origin: "notification", state: "inactive" };
+  if (definition.reportedNormal || definition.reportedClear) return undefined;
+  const reading = liveValues.values.get(
+    definition.pathPattern.replace(/^notifications\./, ""),
+  );
+  if (reading?.timedOut || reading?.unavailable) return undefined;
+  const zone = matchingZone(definitionZones(definition), reading?.value);
+  if (zone === undefined) return undefined;
+  return { origin: "reading", state: zone?.state ?? "normal" };
+}
 const liveValues = new AlertLiveValues(
   () => {
+    updateZoneStates();
     renderLiveValues();
     AlertTheme.setSignalKMode(liveValues.values.get("environment.mode")?.value);
   },
@@ -499,10 +541,10 @@ function renderLiveValues() {
       (item) => item.id === summary.dataset.summaryOccurrence,
     );
     const condition = row.querySelector(".alert-condition");
-    condition.textContent = displayedCondition(
-      occurrence,
-      Boolean(row.dataset.occurrenceId),
-    );
+    condition.textContent =
+      !row.dataset.occurrenceId && liveZoneStates.has(definition.id)
+        ? ""
+        : displayedCondition(occurrence, Boolean(row.dataset.occurrenceId));
     condition.hidden = !condition.textContent;
   }
 }
@@ -625,13 +667,19 @@ function renderDefinitions() {
       return [
         {
           definition,
+          liveZone: liveZoneStates.get(definition.id),
           occurrence: undefined,
           latest: occurrences[0],
           active: false,
         },
       ];
     })
-    .filter((entry) => !showActive || entry.active)
+    .filter(
+      (entry) =>
+        !showActive ||
+        entry.active ||
+        severityOrder.indexOf(definitionStatus(entry)) > 0,
+    )
     .filter(
       ({ definition, active }) =>
         !showZonesActive || active || definitionZones(definition).length > 0,
@@ -685,7 +733,7 @@ function renderDefinitions() {
             const { definition: item, occurrence, active, latest } = definition;
             const hasHistory = Boolean(latest || item.fireCount);
             const alertSummary = [
-              displayedMessage(latest),
+              definition.liveZone ? undefined : displayedMessage(latest),
               item.ruleStatus,
               active && item.sourceType === "rule" ? latest.path : "",
               definitionZones(item).length
@@ -695,19 +743,24 @@ function renderDefinitions() {
               .filter(Boolean)
               .join(" · ");
             const status = definitionStatus(definition);
-            const statusTitle = active
-              ? latest.currentSeverity
-              : item.reportedNormal
-                ? "Signal K reports normal"
-                : definitionZones(item).length
-                  ? status === "unknown"
-                    ? "No current notification state confirmed"
-                    : "No active occurrence"
-                  : hasHistory
-                    ? "No active alert has been recorded"
-                    : "No alert has been recorded for this definition";
+            const statusTitle =
+              definition.liveZone?.origin === "notification"
+                ? "Current Signal K notification"
+                : definition.liveZone?.origin === "reading"
+                  ? "Current reading evaluated against configured zones"
+                  : active
+                    ? latest.currentSeverity
+                    : item.reportedNormal
+                      ? "Signal K reports normal"
+                      : definitionZones(item).length
+                        ? status === "unknown"
+                          ? "No current notification state confirmed"
+                          : "No active occurrence"
+                        : hasHistory
+                          ? "No active alert has been recorded"
+                          : "No alert has been recorded for this definition";
             return `<tr class="clickable-row" data-definition-id="${escapeHtml(item.id)}" ${occurrence ? `data-occurrence-id="${escapeHtml(occurrence.id)}"` : ""} tabindex="0" aria-label="Open ${escapeHtml(item.name ?? item.pathPattern)}">
-            <td data-label="Alert"><strong class="cell-title" title="${escapeHtml(item.pathPattern)}">${escapeHtml(alertName(item))}</strong><span class="cell-detail compact-detail alert-summary" data-summary-occurrence="${escapeHtml(latest?.id ?? "")}" title="${escapeHtml(alertSummary)}">${escapeHtml(alertSummary)}</span>${conditionMarkup(latest, active)}${latest?.location ? `<span class="cell-detail compact-detail alert-location">${escapeHtml(latest.location)}</span>` : ""}</td>
+            <td data-label="Alert"><strong class="cell-title" title="${escapeHtml(item.pathPattern)}">${escapeHtml(alertName(item))}</strong><span class="cell-detail compact-detail alert-summary" data-summary-occurrence="${escapeHtml(latest?.id ?? "")}" title="${escapeHtml(alertSummary)}">${escapeHtml(alertSummary)}</span>${conditionMarkup(definition.liveZone ? undefined : latest, active)}${latest?.location ? `<span class="cell-detail compact-detail alert-location">${escapeHtml(latest.location)}</span>` : ""}</td>
             <td data-label="Value" class="live-value">${escapeHtml(liveValueText(item))}</td>
             <td data-label="Age" class="live-age" title="Time since the sensor reading">${escapeHtml(liveAgeText(item))}</td>
             <td data-label="Last triggered" class="last-triggered-cell">${item.lastFiredAt ? `<time datetime="${escapeHtml(item.lastFiredAt)}">${escapeHtml(formatDate(item.lastFiredAt))}</time>` : '<span class="muted">Never</span>'}</td>
@@ -736,7 +789,7 @@ function renderDefinitions() {
   bindOccurrenceActions(elements.definitions);
   syncDrawerDelivery();
 }
-function definitionStatus({ definition, active, latest }) {
+function definitionStatus({ definition, active, latest, liveZone }) {
   if (active && latest?.coreAlert) return occurrenceState(latest);
   if (definition.sourceType === "rule")
     return definition.ruleStatus === "Rule disabled"
@@ -747,6 +800,7 @@ function definitionStatus({ definition, active, latest }) {
           ? "inactive"
           : "Never fired";
   if (latest?.coreAlert) return occurrenceState(latest);
+  if (liveZone) return liveZone.state;
   return active
     ? latest.currentSeverity
     : definition.reportedNormal
@@ -1131,9 +1185,19 @@ async function load(preserveLoadedHistory = false) {
     elements.activeCount.textContent = activeOccurrences.length;
     elements.definitionCount.textContent = state.definitions.length;
     elements.updated.textContent = `Updated ${new Date().toLocaleTimeString()}`;
+    liveZoneStates.clear();
+    updateZoneStates();
     renderDefinitions();
     liveValues.setPaths([
       "environment.mode",
+      ...definitions
+        .filter(
+          (item) =>
+            item.sourceType !== "rule" &&
+            item.pathPattern.startsWith("notifications.") &&
+            definitionZones(item).length,
+        )
+        .map((item) => item.pathPattern),
       ...definitions
         .filter(
           (item) =>

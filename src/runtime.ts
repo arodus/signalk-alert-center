@@ -158,6 +158,7 @@ interface DefinitionView extends AlertDefinitionRecord {
 export class AlertCenterRuntime {
   // Live normal reports are rebuilt from the server snapshot on each start.
   private legacySnapshotNeeded = false;
+  private checkMissingNotifications = false;
   private readonly clearedDefinitions = new Set<string>();
   private readonly normalSources = new Map<string, Set<string | undefined>>();
   private database?: AlertDatabase;
@@ -510,6 +511,8 @@ export class AlertCenterRuntime {
     listener: (change: AlertCenterChange) => void,
   ): () => void {
     this.changeListeners.add(listener);
+    this.checkMissingNotifications = true;
+    if (!this.reconcilingStartup) this.scheduleIngestionDrain();
     listener({
       revision: this.changeRevision,
       reason: "connected",
@@ -1050,7 +1053,9 @@ export class AlertCenterRuntime {
     if (
       this.ingestionImmediate ||
       !this.database ||
-      (this.ingestionQueue.depth === 0 && !this.legacySnapshotNeeded)
+      (this.ingestionQueue.depth === 0 &&
+        !this.legacySnapshotNeeded &&
+        !this.checkMissingNotifications)
     )
       return;
     const generation = this.runtimeGeneration;
@@ -1368,10 +1373,24 @@ export class AlertCenterRuntime {
   }
 
   private recoverLegacyGap(): number {
-    if (!this.legacySnapshotNeeded) return 0;
+    if (!this.legacySnapshotNeeded && !this.checkMissingNotifications) return 0;
+    const missingOnly = !this.legacySnapshotNeeded;
+    this.checkMissingNotifications = false;
     this.legacySnapshotNeeded = false;
     let recovered = 0;
+    const stored = missingOnly ? this.db().activeLegacyPayloads() : undefined;
     for (const entry of this.legacySnapshot()) {
+      if (stored) {
+        const key = notificationSourceKey(entry.path, entry.source);
+        if (stored.has(key)) {
+          if (stored.get(key) === JSON.stringify(entry.value)) continue;
+        } else if (
+          normalizeNotification(entry.path, entry.value, entry.source).state !==
+          "active"
+        ) {
+          continue;
+        }
+      }
       this.ingestSnapshotEntry(entry);
       recovered++;
     }
@@ -2443,6 +2462,8 @@ export class AlertCenterRuntime {
     this.zoneRefreshTimer = setInterval(
       () => {
         this.seedDefinitions();
+        this.checkMissingNotifications = true;
+        if (!this.reconcilingStartup) this.scheduleIngestionDrain();
         this.emitChange("definitions");
       },
       (options.discovery?.zoneRefreshSeconds ?? 300) * 1000,
@@ -2633,6 +2654,7 @@ export class AlertCenterRuntime {
     this.ingestionQueue.clear();
     this.normalSources.clear();
     this.clearedDefinitions.clear();
+    this.checkMissingNotifications = false;
     this.legacySnapshotNeeded = false;
     this.unsubscribe?.();
     this.unsubscribe = undefined;

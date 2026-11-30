@@ -730,3 +730,71 @@ test("reloads a fridge occurrence raised while the event stream was disconnected
       .filter({ hasText: "Occurrence 82" }),
   ).toContainText("cleared");
 });
+
+test("shows the live fridge zone before history catches up and follows published notification changes", async ({
+  page,
+}) => {
+  const sensor = "environment.refrigerator.temperature";
+  const path = "notifications." + sensor;
+  const definition = {
+    id: "fridge",
+    pathPattern: path,
+    name: "Fridge",
+    sourceType: "zone",
+    metadata: {
+      units: "K",
+      zones: [{ lower: 279.15, upper: 283.15, state: "alert" }],
+    },
+  };
+  await page.route(`**${plugin}/definitions?*`, (route) =>
+    route.fulfill({ json: { items: [definition] } }),
+  );
+  await page.route(`**${plugin}/occurrences?*`, (route) =>
+    route.fulfill({ json: { items: [] } }),
+  );
+  let notification: unknown = undefined;
+  let reading: number | null = 281.65;
+  await page.route(
+    "**/vessels/self/environment/refrigerator/temperature",
+    (route) => route.fulfill({ json: { value: reading } }),
+  );
+  await page.route(
+    "**/vessels/self/notifications/environment/refrigerator/temperature",
+    (route) =>
+      notification === undefined
+        ? route.fulfill({ status: 404 })
+        : route.fulfill({ json: { value: notification } }),
+  );
+  let publish: ((path: string) => void) | undefined;
+  await page.routeWebSocket("**/signalk/v1/stream?subscribe=none", (socket) => {
+    socket.onMessage((message) => {
+      if (
+        JSON.parse(String(message)).subscribe.some(
+          (row: { path: string }) => row.path === path,
+        )
+      )
+        publish = (changed) =>
+          socket.send(
+            JSON.stringify({ updates: [{ values: [{ path: changed }] }] }),
+          );
+    });
+  });
+  await page.goto("/signalk-alert-center/");
+  const cell = page.locator(
+    'tr[data-definition-id="fridge"] .alert-state-cell',
+  );
+  await expect(cell).toHaveText("alert");
+  await expect(cell).toHaveAttribute("title", /current reading/i);
+  notification = { state: "warn" };
+  publish!(path);
+  await expect(cell).toHaveText("warn");
+  await expect(cell).toHaveAttribute("title", /Signal K notification/);
+  notification = null;
+  publish!(path);
+  await expect(cell).toHaveText("inactive");
+  notification = undefined;
+  reading = null;
+  publish!(sensor);
+  publish!(path);
+  await expect(cell).toHaveText("unknown");
+});
