@@ -22,16 +22,26 @@ export function displayZone(
   metadata?: UnitMetadata,
 ): { zone: { lower?: number; upper?: number }; units?: string };
 
-export function generatedZoneMessage(
-  message: unknown,
-  metadata?: UnitMetadata,
-): GeneratedZone | undefined;
-export function isZoneMessage(
-  message: unknown,
-  metadata?: UnitMetadata,
-): boolean;
-export function convertAlertMessage(
-  message: string | undefined,
+export interface ConditionSample {
+  condition?: {
+    lower?: number;
+    upper?: number;
+    messageType?: "default" | "custom";
+  };
+  generatedZone?: GeneratedZone;
+  units?: string;
+  value?: number;
+}
+export function formatAlertCondition(
+  sample: ConditionSample | undefined,
   metadata?: UnitMetadata,
   value?: number,
 ): string | undefined;
+
+export function selectZone(
+  zones: unknown,
+  value: unknown,
+  state: string,
+):
+  | { lower?: number; upper?: number; state: string; message?: string }
+  | undefined;

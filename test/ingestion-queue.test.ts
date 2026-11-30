@@ -46,6 +46,62 @@ describe("BoundedIngestionQueue", () => {
       1, 2,
     ]);
   });
+  it("preserves condition changes even when custom text and readings are identical", () => {
+    const queue = new BoundedIngestionQueue(5);
+    const sample = {
+      message: "Check the fridge",
+      value: 285.15,
+      units: "K",
+      capturedAt: "2026-11-29T00:00:00Z",
+      condition: {
+        path: "environment.refrigerator.temperature",
+        state: "alarm",
+        lower: 279.15,
+        upper: 293.15,
+      },
+    };
+    queue.enqueue({ ...entry("alarm", sample.message), messageSample: sample });
+    sample.condition.upper = 300;
+    expect(
+      queue.enqueue({
+        ...entry("alarm", sample.message),
+        messageSample: sample,
+      }),
+    ).toBe("queued");
+    expect(
+      queue.enqueue({
+        ...entry("alarm", sample.message),
+        messageSample: sample,
+      }),
+    ).toBe("coalesced");
+    expect(
+      queue.take(5).map((item) => item.messageSample?.condition?.upper),
+    ).toEqual([293.15, 300]);
+  });
+
+  it("retains a change from default to custom even when the text is identical", () => {
+    const queue = new BoundedIngestionQueue(3);
+    for (const messageType of ["default", "custom", "custom"] as const) {
+      queue.enqueue({
+        ...entry("alarm", "Fridge between 279.15 and 293.15"),
+        messageSample: {
+          message: "Fridge between 279.15 and 293.15",
+          capturedAt: "2026-11-29T00:00:00Z",
+          value: 285.15,
+          condition: {
+            path: "environment.refrigerator.temperature",
+            state: "alarm",
+            lower: 279.15,
+            upper: 293.15,
+            messageType,
+          },
+        },
+      });
+    }
+    expect(
+      queue.take(3).map((item) => item.messageSample?.condition?.messageType),
+    ).toEqual(["default", "custom"]);
+  });
   it("coalesces equivalent pending updates and retains the latest payload", () => {
     const queue = new BoundedIngestionQueue(3);
     expect(queue.enqueue(entry("alarm", "Flooding", 1))).toBe("queued");

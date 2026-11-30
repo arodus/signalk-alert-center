@@ -115,12 +115,18 @@ export function renderSpeechText(
   alert: AlertRecord,
   name: string,
   operation: DeliveryRecord["operation"],
+  condition?: string,
 ): string {
   if (operation === "resolve") return `Cleared. ${name}.`;
+  const defaultZoneMessage = Boolean(
+    condition &&
+    !alert.coreAlert &&
+    alert.messageSample?.condition?.messageType === "default",
+  );
   const values: Record<string, string> = {
     name,
     severity: alert.maxSeverity,
-    message: alert.message?.trim() || name,
+    message: (defaultZoneMessage ? condition : alert.message)?.trim() || name,
     location: alert.location ?? "",
     path: alert.path,
     state: alert.currentState,
@@ -130,7 +136,10 @@ export function renderSpeechText(
     /\{(name|severity|message|location|path|state)\}/g,
     (_match, token: string) => values[token] ?? "",
   );
-  return rendered.replace(/\s+/g, " ").trim().slice(0, 500);
+  const speech = rendered.replace(/\s+/g, " ").trim().slice(0, 500);
+  return condition && !defaultZoneMessage && template.includes("{message}")
+    ? `${speech}. ${condition}`
+    : speech;
 }
 
 export class WyomingTransport implements NotificationTransport {
@@ -305,7 +314,12 @@ export class WyomingTransport implements NotificationTransport {
     }
     if (shouldSpeak) {
       const speech = await this.announce(
-        renderSpeechText(alert, name, delivery.operation),
+        renderSpeechText(
+          alert,
+          name,
+          delivery.operation,
+          context.rendered.condition,
+        ),
         priority,
         context.signal,
         `${delivery.id}:speech`,

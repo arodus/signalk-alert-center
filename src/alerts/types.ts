@@ -6,7 +6,17 @@ export interface MessageSample {
   value?: number;
   units?: string;
   capturedAt: string;
+  /** Retained for receipt snapshots from 0.11.0 and 0.11.1. */
   generatedZone?: GeneratedZone;
+  /** Zone selected at receipt from path, numeric reading and reported state. */
+  condition?: {
+    path: string;
+    state: string;
+    lower?: number;
+    upper?: number;
+    /** Only classified for native Signal K zone notifications. */
+    messageType?: "default" | "custom";
+  };
 }
 
 export const severities = [

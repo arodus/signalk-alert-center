@@ -5,6 +5,7 @@ Versioning while it remains pre-1.0.
 
 ## [Unreleased]
 
+- Show native default zone messages as formatted conditions and readings in display units; preserve custom messages unchanged with the condition shown separately. Notifier and speech templates without `{message}` do not automatically include a condition. New receipt snapshots keep message classification and conditions stable in history and queued deliveries after zone edits. Existing generated-zone snapshots remain readable; older records without snapshots stay message-only. No configuration change, database migration, or new placeholders are required.
 - The Alerts table shows a dash for notification-only paths and marks missing zone or previously observed readings as unavailable.
 
 ## [0.11.1] - 2026-11-28

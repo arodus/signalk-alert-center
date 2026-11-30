@@ -73,100 +73,64 @@ function displayZone(zone, metadata = {}) {
   }
 }
 
-const zoneNumber = "[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?";
-// Recognize current server defaults from structured thresholds, never arbitrary prose.
-// A receipt snapshot keeps this match valid after zones are edited or removed.
-function generatedZoneMessage(message, metadata = {}) {
-  const candidates = metadata.generatedZone
-    ? [metadata.generatedZone]
-    : (Array.isArray(metadata.zones) ? metadata.zones : [])
-        .filter((zone) => zone && typeof zone === "object" && !zone.message)
-        .map((zone) => ({
-          ...zone,
-          name: metadata.displayName || metadata.path,
-        }));
-  return candidates.find(({ name, lower, upper }) => {
-    if (typeof name !== "string" || !name) return false;
-    const expected =
-      lower === undefined && upper === undefined
-        ? name
-        : lower === undefined
-          ? `${name} at or below ${upper}`
-          : upper === undefined
-            ? `${name} at or above ${lower}`
-            : lower === upper
-              ? `${name} at ${lower}`
-              : `${name} between ${lower} and ${upper}`;
-    return message === expected;
-  });
-}
-function isZoneMessage(message, metadata = {}) {
-  return (
-    (typeof message === "string" &&
-      new RegExp(
-        `^(undefined|${zoneNumber}) < value < (undefined|${zoneNumber})$`,
-      ).test(message)) ||
-    Boolean(generatedZoneMessage(message, metadata))
-  );
+// Match Signal K Server src/zones.ts: first half-open match, equal bounds,
+// then an upper-bound fallback (2.38+). Never select by message wording.
+function selectZone(zones, value, state) {
+  if (
+    !Number.isFinite(value) ||
+    !Array.isArray(zones) ||
+    zones.some(
+      (zone) =>
+        !zone ||
+        typeof zone !== "object" ||
+        typeof zone.state !== "string" ||
+        (zone.lower !== undefined && !Number.isFinite(zone.lower)) ||
+        (zone.upper !== undefined && !Number.isFinite(zone.upper)) ||
+        (zone.lower !== undefined &&
+          zone.upper !== undefined &&
+          zone.lower > zone.upper),
+    )
+  )
+    return undefined;
+  let selected;
+  let atUpper;
+  for (const zone of zones) {
+    const { lower = -Infinity, upper = Infinity } = zone;
+    if (value < lower) continue;
+    if (value < upper || (value === lower && value === upper)) {
+      selected = zone;
+      break;
+    }
+    if (value === upper && !atUpper) atUpper = zone;
+  }
+  selected ??= atUpper;
+  return selected?.state === state ? selected : undefined;
 }
 
-function convertAlertMessage(message, metadata = {}, value) {
-  if (!message) return message;
-  const format = (number) => String(Number(number.toFixed(3)));
-  const quantity = (number, units) =>
-    `${format(number)}${units ? ` ${units}` : ""}`;
-  const generated = generatedZoneMessage(message, metadata);
-  if (generated) {
-    const { zone, units } = displayZone(generated, metadata);
-    const { lower, upper } = zone;
-    const range =
-      lower === undefined && upper === undefined
-        ? ""
-        : lower === undefined
-          ? ` at or below ${quantity(upper, units)}`
-          : upper === undefined
-            ? ` at or above ${quantity(lower, units)}`
-            : lower === upper
-              ? ` at ${quantity(lower, units)}`
-              : ` between ${quantity(lower, units)} and ${quantity(upper, units)}`;
-    const reading = Number.isFinite(value)
-      ? displayZone({ lower: value }, metadata)
-      : undefined;
-    return `${generated.name}${range}${reading ? ` (reading ${quantity(reading.zone.lower, reading.units)})` : ""}`;
-  }
-  if (isZoneMessage(message)) {
-    const [low, , , , high] = message.split(" ");
-    const lower = low === "undefined" ? undefined : Number(low);
-    const upper = high === "undefined" ? undefined : Number(high);
-    const converted = displayZone({ lower, upper }, metadata);
-    const reading = Number.isFinite(value)
-      ? displayZone({ lower: value }, metadata)
-      : undefined;
-    return [
-      converted.zone.lower === undefined
-        ? undefined
-        : `${quantity(converted.zone.lower, converted.units)} ≤`,
-      reading ? quantity(reading.zone.lower, reading.units) : "value",
-      converted.zone.upper === undefined
-        ? undefined
-        : `< ${quantity(converted.zone.upper, converted.units)}`,
-    ]
-      .filter(Boolean)
-      .join(" ");
-  }
-  if (!metadata.units) return message;
-  const unit = metadata.units.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return message.replace(
-    new RegExp(`(^|[^\\w.])(${zoneNumber})\\s*${unit}(?![\\w/])`, "g"),
-    (match, prefix, raw) => {
-      const converted = displayZone({ lower: Number(raw) }, metadata);
-      return converted.units &&
-        converted.units !== metadata.units &&
-        converted.zone.lower !== undefined
-        ? `${prefix}${quantity(converted.zone.lower, converted.units)}`
-        : match;
-    },
-  );
+// Conditions come from receipt snapshots, never by parsing notification prose.
+// generatedZone is the snapshot written by versions 0.11.0 and 0.11.1.
+function formatAlertCondition(sample, metadata = {}, value = sample?.value) {
+  const condition = sample?.condition ?? sample?.generatedZone;
+  if (!condition) return undefined;
+  const unitsMetadata = { ...metadata, units: sample.units ?? metadata.units };
+  const { zone, units } = displayZone(condition, unitsMetadata);
+  const number = (value) => String(Number(value.toFixed(3)));
+  const lower = Number.isFinite(zone.lower) ? number(zone.lower) : undefined;
+  const upper = Number.isFinite(zone.upper) ? number(zone.upper) : undefined;
+  const range =
+    lower === undefined && upper === undefined
+      ? "Any value"
+      : lower === undefined
+        ? `≤ ${upper}`
+        : upper === undefined
+          ? `≥ ${lower}`
+          : lower === upper
+            ? lower
+            : `${lower}–${upper}`;
+  const reading = Number.isFinite(value)
+    ? displayZone({ lower: value }, unitsMetadata)
+    : undefined;
+  return `Condition: ${range}${units ? ` ${units}` : ""}${reading ? ` · Reading: ${number(reading.zone.lower)}${reading.units ? ` ${reading.units}` : ""}` : ""}`;
 }
 
 // The server and browser share exactly the same conversion implementation.
@@ -174,7 +138,6 @@ if (typeof module !== "undefined" && module.exports)
   module.exports = {
     convertDisplayValue,
     displayZone,
-    convertAlertMessage,
-    isZoneMessage,
-    generatedZoneMessage,
+    selectZone,
+    formatAlertCondition,
   };

@@ -6,7 +6,7 @@ import {
   TransportResult,
 } from "../transports/transport";
 import { nextRetry, RetryPolicy } from "./retry";
-import { convertAlertMessage } from "../alerts/message-units";
+import { formatAlertCondition } from "../alerts/message-units";
 import { UnitMetadata } from "../../public/units";
 
 export interface DeliveryRunSummary {
@@ -224,50 +224,19 @@ export class DeliveryScheduler {
     let result: TransportResult;
     try {
       const sending = (async () => {
-        // Presentation-only copy: durable snapshots and original payload stay intact.
-        const ruleMessage =
-          deliveryAlert.coreAlert?.$source === "signalk-alert-rules";
-        let messageAlert = {
-          ...deliveryAlert,
-          message: ruleMessage
-            ? deliveryAlert.message
-            : convertAlertMessage(
-                deliveryAlert.message,
-                {
-                  units: deliveryAlert.messageSample?.units,
-                  generatedZone: deliveryAlert.messageSample?.generatedZone,
-                },
-                deliveryAlert.messageSample?.value,
-              ),
-        };
-        try {
-          if (!ruleMessage && (metadata || deliveryAlert.messageSample))
-            messageAlert = {
-              ...deliveryAlert,
-              message: convertAlertMessage(
-                deliveryAlert.message,
-                {
-                  ...metadata,
-                  generatedZone: deliveryAlert.messageSample?.generatedZone,
-                  units: deliveryAlert.messageSample?.units ?? metadata?.units,
-                },
-                deliveryAlert.messageSample?.value,
-              ),
-            };
-        } catch {
-          // Missing/malformed metadata must never block notification delivery.
-        }
-
+        const condition = deliveryAlert.coreAlert
+          ? undefined
+          : formatAlertCondition(deliveryAlert.messageSample, metadata);
         if (controller.signal.aborted) return await aborted;
         const template = this.options.messageTemplates?.get(
           delivery.transportInstanceId,
         );
         const name =
-          template?.includes("{name}") && messageAlert.definitionId
-            ? this.database.getDefinition(messageAlert.definitionId).name
+          template?.includes("{name}") && deliveryAlert.definitionId
+            ? this.database.getDefinition(deliveryAlert.definitionId).name
             : undefined;
-        return transport.send(messageAlert, delivery, {
-          rendered: renderAlert(messageAlert, template, name),
+        return transport.send(deliveryAlert, delivery, {
+          rendered: renderAlert(deliveryAlert, template, name, condition),
           now,
           signal: controller.signal,
         });

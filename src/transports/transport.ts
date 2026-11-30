@@ -2,6 +2,7 @@ import { AlertRecord, DeliveryRecord, Severity } from "../alerts/types";
 
 export interface RenderedAlert {
   title: string;
+  condition?: string;
   body: string;
   severity: Severity;
   occurredAt: Date;
@@ -31,6 +32,7 @@ export function renderAlert(
   alert: AlertRecord,
   template?: string,
   name = alert.path,
+  condition?: string,
 ): RenderedAlert {
   const unknownRemoval =
     alert.coreAlert?.state === "normal" && !alert.coreResolutionConfirmed;
@@ -47,14 +49,21 @@ export function renderAlert(
   const lifecycle = alert.clearedAt
     ? `Occurred at ${alert.firstSeenAt.toISOString()}. Cleared at ${alert.clearedAt.toISOString()} after ${Math.round((duration ?? 0) / 60000)} minutes.`
     : `First seen at ${alert.firstSeenAt.toISOString()}.`;
-  const defaultBody = `${alert.message ?? alert.path}${alert.location ? `\nLocation: ${alert.location}` : ""}\n${lifecycle}${removal}\nMaximum severity: ${alert.maxSeverity}.`;
+  const defaultZoneMessage = Boolean(
+    condition &&
+    !alert.coreAlert &&
+    alert.messageSample?.condition?.messageType === "default",
+  );
+  const message = defaultZoneMessage ? condition : alert.message;
+  const defaultBody = `${message ?? alert.path}${alert.location ? `\nLocation: ${alert.location}` : ""}\n${lifecycle}${removal}\nMaximum severity: ${alert.maxSeverity}.`;
   const localTime = (date: Date) =>
     date.toLocaleTimeString(undefined, {
       hour: "2-digit",
       minute: "2-digit",
       hourCycle: "h23",
     });
-  const customBody = template
+  const selectedTemplate = template?.trim() || undefined;
+  const customBody = selectedTemplate
     ?.replace(
       /\{(name|severity|message|location|path|state|localTime|clearedLocalTime)\}/g,
       (token) => {
@@ -64,7 +73,7 @@ export function renderAlert(
           case "{severity}":
             return alert.maxSeverity;
           case "{message}":
-            return alert.message?.trim() || name;
+            return message?.trim() || name;
           case "{location}":
             return alert.location ?? "";
           case "{path}":
@@ -82,8 +91,14 @@ export function renderAlert(
     )
     .trim();
   return {
-    title: customBody ? "" : title,
-    body: customBody || defaultBody,
+    title: customBody !== undefined ? "" : title,
+    body:
+      condition &&
+      !defaultZoneMessage &&
+      (!selectedTemplate || selectedTemplate.includes("{message}"))
+        ? `${customBody ?? defaultBody}\n${condition}`
+        : (customBody ?? defaultBody),
+    ...(condition ? { condition } : {}),
     severity: alert.maxSeverity,
     occurredAt: alert.firstSeenAt,
     clearedAt: alert.clearedAt,

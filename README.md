@@ -313,32 +313,43 @@ in each active row. Notification-service details are available in the alert draw
 Sensor updates use Signal K stream subscriptions without creating alert history
 or delivery work; missing values and disconnected streams display a dash.
 
-Signal K 2.38 generated zone descriptions are matched against structured thresholds,
-converted to display units, and shown with the captured reading in history and
-deliveries. These snapshots remain readable after thresholds are edited or removed.
-Removing thresholds clears their current badges but retains learned history and policy.
+Custom notification messages are displayed and sent unchanged, including numbers
+with units. For native Signal K zones without a custom message, the formatted
+**Condition** replaces the default sentence. With a custom message, the condition
+appears separately below it. The condition shows zone bounds in display units and
+the sensor reading. Association uses the path, numeric reading and reported state,
+not the wording or display name.
+The first matching zone follows Signal K Server's zone selection order, including
+single-value and upper-bound handling in 2.38+. A mismatched state, missing or stale
+reading, malformed metadata, or a core/rule alert produces no inferred condition.
 
-Legacy generated zone descriptions replace `value` with the live reading in the overview,
-for example `0 °C ≤ 7 °C < 10 °C`. Details, history, and outgoing notifications use
-the reading captured when the notification was received. Each delivery cycle
-retains its own sample across retries and restarts. Original Signal K messages and
-payloads remain unchanged. Custom prose is not rewritten to insert readings.
-Old records and startup snapshots have no inferred historical reading; `value`
-remains a placeholder when no sample exists. Schema version 2 adds receipt samples
-transactionally without discarding history or pending deliveries.
+The overview updates the reading live. Details, history and outgoing notifications
+use the condition and reading captured at receipt. Each delivery cycle keeps its
+snapshot through retries and restarts; later threshold, message or display-name edits
+do not rewrite it. Native zone messages are classified at receipt using the source
+and the matched zone's `message` metadata (an empty message uses the server default).
+Custom text that resembles a generated sentence is still custom. Older snapshots
+without this classification and notifications from other publishers retain their
+original text. Old history and deliveries without a condition snapshot remain
+message-only. The active overview can show a live condition from current metadata,
+explicitly marked Live, without backfilling history. Existing 0.11.0/0.11.1
+generated-zone snapshots can still display their saved condition.
+These are optional fields in the existing JSON snapshots: no database migration,
+configuration change or reset is needed. Older versions ignore the new condition
+field; restoring the old formatting on downgrade was not tested.
 
-Zone bounds in alert details use Signal K's preferred display units from path
-metadata. Kelvin defaults to °C when no preference is available. Unsupported
-conversion formulas retain the original values and unit; stored thresholds are
-never changed by display conversion.
-
-Outgoing messages through all services (including Wyoming speech) use the same
-conversion for explicitly unit-labelled quantities and Signal K-generated zone
-range messages. Custom prose without units is preserved. Original messages and
-delivery snapshots remain unchanged in storage. Outgoing messages use the server's
-global unit preset and path overrides; a browser user's personal preset may differ.
-If the server's unit-settings endpoints are unavailable, explicit metadata conversions
-are used, with °C as the Kelvin fallback and other units unchanged.
+Zone bounds and conditions use Signal K's display units. Kelvin defaults to °C
+when no preference is available. Unsupported conversion formulas retain the raw
+values and unit. Stored thresholds and original messages are never converted.
+Outgoing notifications and Wyoming speech include the condition separately, using
+the server's global unit preset and path overrides; a browser's personal preset
+may differ. Existing service/speech templates render the condition for classified
+default messages and preserve custom text. Templates without `{message}` do not
+include the condition automatically, including speech templates. Empty template
+settings use the built-in default; a configured template that renders empty stays
+empty. No condition or value placeholders are added. If unit-settings endpoints are
+unavailable, explicit metadata conversions or the Kelvin-to-Celsius fallback apply.
+Removing thresholds clears current badges but retains history, snapshots and policy.
 
 ### Optional onboard audio
 

@@ -1,40 +1,88 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { ServerAPI } from "@signalk/server-api";
 import { captureMessageSample } from "../src/signalk/message-sample";
 
-describe("notification receipt readings", () => {
-  const entry = {
-    path: "notifications.environment.depth.belowKeel",
-    value: { message: "undefined < value < 2", state: "alarm" },
-  };
-  it("captures a priority-resolved zero without changing the original notification", () => {
-    const node = { value: 0, meta: { units: "m" } };
-    const app = { getSelfPath: vi.fn(() => node) } as unknown as ServerAPI;
-    const sample = captureMessageSample(app, entry);
-    node.value = 4;
+const path = "notifications.environment.depth.belowKeel";
+const entry = {
+  path,
+  value: { state: "alarm", message: "Custom 5 K; door 2" },
+};
+const appFor = (value: unknown, zones: unknown, timedOut = false) =>
+  ({
+    getSelfPath: () => ({
+      value,
+      state: { timedOut },
+      meta: { units: "m", zones },
+    }),
+  }) as unknown as ServerAPI;
+
+describe("structured condition receipt", () => {
+  it("captures zero without changing source text or depending on a display name", () => {
+    const sample = captureMessageSample(
+      appFor(0, [{ upper: 2, state: "alarm" }]),
+      entry,
+    );
     expect(sample).toMatchObject({
       message: entry.value.message,
       value: 0,
       units: "m",
+      condition: {
+        path: "environment.depth.belowKeel",
+        state: "alarm",
+        upper: 2,
+      },
     });
-    expect(app.getSelfPath).toHaveBeenCalledWith("environment.depth.belowKeel");
-    expect(entry.value).toEqual({
-      message: "undefined < value < 2",
-      state: "alarm",
-    });
+    expect(entry.value.message).toBe("Custom 5 K; door 2");
   });
-  it("does not guess absent, null, nonnumeric, or nonfinite readings", () => {
-    for (const value of [undefined, null, "3", NaN, Infinity]) {
-      const app = {
-        getSelfPath: () => ({ value }),
-        getMetadata: () => ({ units: "m" }),
-      } as unknown as ServerAPI;
-      expect(captureMessageSample(app, entry)).toMatchObject({
-        message: entry.value.message,
-        units: "m",
-      });
-      expect(captureMessageSample(app, entry)?.value).toBeUndefined();
-    }
+  it.each([
+    { configured: undefined, expected: "default" },
+    { configured: "", expected: "default" },
+    { configured: "Custom 5 K; door 2", expected: "custom" },
+    { configured: "   ", expected: "custom" },
+    { configured: "environment.depth.belowKeel below 2", expected: "custom" },
+  ])(
+    "classifies native messages from zone metadata: $expected ($configured)",
+    ({ configured, expected }) => {
+      const app = appFor(1, [
+        { upper: 2, state: "alarm", message: configured },
+      ]);
+      const native = { ...entry, source: "self.notificationhandler" };
+      const sample = captureMessageSample(app, native);
+      expect(sample?.condition?.messageType).toBe(expected);
+      expect(sample?.message).toBe(entry.value.message);
+      // Another publisher can send custom text on a path with native zones.
+      expect(
+        captureMessageSample(app, { ...entry, source: "another.plugin" })
+          ?.condition?.messageType,
+      ).toBeUndefined();
+      expect(
+        captureMessageSample(app, entry)?.condition?.messageType,
+      ).toBeUndefined();
+    },
+  );
+  it("does not guess absent, invalid, stale or mismatched conditions", () => {
+    const zones = [{ lower: 0, upper: 2, state: "alarm" }];
+    for (const value of [undefined, null, "1", NaN, Infinity, -1, 3])
+      expect(captureMessageSample(appFor(value, zones), entry)).toBeUndefined();
+    expect(captureMessageSample(appFor(1, zones, true), entry)).toBeUndefined();
+    for (const malformed of [
+      undefined,
+      [],
+      [null],
+      [{ upper: NaN, state: "alarm" }],
+      [{ lower: 2, upper: 1, state: "alarm" }],
+      [{ upper: 2 }],
+    ])
+      expect(captureMessageSample(appFor(1, malformed), entry)).toBeUndefined();
+    expect(
+      captureMessageSample(appFor(1, [{ upper: 2, state: "warn" }]), entry),
+    ).toBeUndefined();
+    expect(
+      captureMessageSample(appFor(1, zones), { ...entry, kind: "core" }),
+    ).toBeUndefined();
+    expect(
+      captureMessageSample(appFor(1, zones), { ...entry, value: null }),
+    ).toBeUndefined();
     expect(
       captureMessageSample(
         {
@@ -43,13 +91,24 @@ describe("notification receipt readings", () => {
           },
         } as unknown as ServerAPI,
         entry,
-      )?.value,
+      ),
     ).toBeUndefined();
+  });
+  it("uses server zone order and boundary rules, not the first matching severity", () => {
+    const zones = [
+      { lower: 0, upper: 10, state: "warn" },
+      { lower: 10, upper: 10, state: "alarm" },
+      { lower: 0, upper: 20, state: "alarm" },
+    ];
+    expect(captureMessageSample(appFor(5, zones), entry)).toBeUndefined();
+    expect(captureMessageSample(appFor(10, zones), entry)?.condition).toEqual({
+      path: "environment.depth.belowKeel",
+      state: "alarm",
+      lower: 10,
+      upper: 10,
+    });
     expect(
-      captureMessageSample({} as ServerAPI, {
-        ...entry,
-        value: { message: "Sensor value is high" },
-      }),
-    ).toBeUndefined();
+      captureMessageSample(appFor(20, zones), entry)?.condition?.upper,
+    ).toBe(20);
   });
 });

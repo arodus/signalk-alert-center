@@ -1,6 +1,6 @@
 import { coreFixture } from "./fixtures/core-alert";
 import { describe, expect, it, vi } from "vitest";
-import { convertAlertMessage } from "../src/alerts/message-units";
+import { formatAlertCondition } from "../src/alerts/message-units";
 import { AlertDatabase } from "../src/storage/db";
 import { DeliveryScheduler } from "../src/delivery/scheduler";
 import { NtfyTransport } from "../src/transports/ntfy";
@@ -8,95 +8,129 @@ import { DiscordTransport } from "../src/transports/discord";
 import { TelegramTransport } from "../src/transports/telegram";
 import { PushoverTransport } from "../src/transports/pushover";
 import { PagerDutyTransport } from "../src/transports/pagerduty";
-import { WyomingTransport } from "../src/transports/wyoming";
-import { NotificationTransport } from "../src/transports/transport";
+import { renderSpeechText, WyomingTransport } from "../src/transports/wyoming";
+import {
+  renderAlert,
+  NotificationTransport,
+} from "../src/transports/transport";
 
 describe("outgoing message units", () => {
-  it("converts generated bounds and explicit SI values while preserving custom prose", () => {
-    expect(convertAlertMessage("283.15 < value < 373.15", { units: "K" })).toBe(
-      "10 °C ≤ value < 100 °C",
+  it("formats only structured conditions and honors display units", () => {
+    const sample = {
+      condition: { lower: 279.15, upper: 293.15 },
+      units: "K",
+      value: 285.15,
+    };
+    expect(formatAlertCondition(sample)).toBe(
+      "Condition: 6–20 °C · Reading: 12 °C",
     );
     expect(
-      convertAlertMessage("undefined < value < 275.15", { units: "K" }),
-    ).toBe("value < 2 °C");
-    expect(
-      convertAlertMessage("Fridge 283.15 K, sensor 12, time 10:30", {
-        units: "K",
-      }),
-    ).toBe("Fridge 10 °C, sensor 12, time 10:30");
-    expect(
-      convertAlertMessage("Fridge 10 °C, sensor 283.15", { units: "K" }),
-    ).toBe("Fridge 10 °C, sensor 283.15");
-    expect(
-      convertAlertMessage("Depth 10 m", {
-        units: "m",
-        displayUnits: { formula: "value * 3.28084", symbol: "ft" },
-      }),
-    ).toBe("Depth 32.808 ft");
-    expect(
-      convertAlertMessage("Temperature 283.15 K", {
-        units: "K",
-        displayUnits: { formula: "invalid()", symbol: "°F" },
-      }),
-    ).toBe("Temperature 283.15 K");
-  });
-
-  it("converts bounds and a finite captured reading together, including zero and missing metadata", () => {
-    expect(
-      convertAlertMessage("273.15 < value < 283.15", { units: "K" }, 278.15),
-    ).toBe("0 °C ≤ 5 °C < 10 °C");
-    expect(
-      convertAlertMessage(
-        "undefined < value < 10",
-        {
-          units: "m",
-          displayUnits: { formula: "value * 3.28084", symbol: "ft" },
+      formatAlertCondition(sample, {
+        displayUnits: {
+          formula: "(value - 273.15) * 9 / 5 + 32",
+          symbol: "°F",
         },
-        0,
+      }),
+    ).toBe("Condition: 42.8–68 °F · Reading: 53.6 °F");
+    expect(
+      formatAlertCondition(sample, {
+        displayUnits: { formula: "bad()", symbol: "°F" },
+      }),
+    ).toBe("Condition: 279.15–293.15 K · Reading: 285.15 K");
+    expect(formatAlertCondition({ units: "K", value: 285.15 })).toBeUndefined();
+    expect(
+      formatAlertCondition({
+        generatedZone: { name: "Old name", lower: 279.15, upper: 293.15 },
+        units: "K",
+      }),
+    ).toBe("Condition: 6–20 °C");
+    expect(
+      formatAlertCondition(
+        { condition: { upper: 10 }, units: "m", value: 0 },
+        { displayUnits: { formula: "value * 3.28084", symbol: "ft" } },
       ),
-    ).toBe("0 ft < 32.808 ft");
-    expect(convertAlertMessage("-1e1 < value < undefined", {}, -2)).toBe(
-      "-10 ≤ -2",
-    );
-    expect(
-      convertAlertMessage("undefined < value < 10", { units: "m" }, NaN),
-    ).toBe("value < 10 m");
-    expect(
-      convertAlertMessage("Sensor value is unavailable", { units: "K" }, 280),
-    ).toBe("Sensor value is unavailable");
-    expect(
-      convertAlertMessage(
-        "0 < value < 10",
-        { units: "m", displayUnits: { formula: "bad()", symbol: "ft" } },
-        3,
-      ),
-    ).toBe("0 m ≤ 3 m < 10 m");
+    ).toBe("Condition: ≤ 32.808 ft · Reading: 0 ft");
   });
 
   it.each([
+    { rule: false, message: "273.15 < value < 373.15" },
     {
       rule: false,
       message: "273.15 < value < 373.15",
-      expected: "0 °C ≤ 10 °C < 100 °C",
+      messageType: "default" as const,
     },
     {
       rule: false,
       message: "Fridge between 273.15 and 373.15",
-      expected: "Fridge between 0 °C and 100 °C (reading 10 °C)",
+      messageType: "default" as const,
     },
     {
-      rule: true,
-      message: "273.15 < value < 373.15",
-      expected: "273.15 < value < 373.15",
+      rule: false,
+      message: "Fridge between 273.15 and 373.15",
+      messageType: "default" as const,
+      template: "Notice: {severity}",
     },
     {
-      rule: true,
-      message: "Difference 5 K; coolant 95 °C; roll 0.4 rad",
-      expected: "Difference 5 K; coolant 95 °C; roll 0.4 rad",
+      rule: false,
+      message: "Check door 2; sensor 283.15 K",
+      messageType: "custom" as const,
+      template: "Notice: {severity}",
     },
+    {
+      rule: false,
+      message: "Check door 2; sensor 283.15 K",
+      messageType: "custom" as const,
+      template: "Notice: {message}",
+    },
+    {
+      rule: false,
+      message: "Fridge between 273.15 and 373.15",
+      messageType: "default" as const,
+      template: "Notice: {severity}",
+      speechTemplate: "{message}",
+    },
+    {
+      rule: false,
+      message: "Fridge between 273.15 and 373.15",
+      messageType: "default" as const,
+      template: "{message}",
+      speechTemplate: "Notice: {severity}",
+    },
+    // Custom text can look exactly like a generated sentence.
+    {
+      rule: false,
+      message: "Fridge between 273.15 and 373.15",
+      messageType: "custom" as const,
+    },
+    {
+      rule: false,
+      message: "environment.refrigerator.temperature between 273.15 and 373.15",
+    },
+    {
+      rule: false,
+      message:
+        "Fridge is warm—check door 2. Difference 5 K; sensor 283.15 K; {value}",
+    },
+    {
+      rule: false,
+      message: "Depth 10 m; difference 5 K",
+      withCondition: false,
+    },
+    { rule: true, message: "Difference 5 K; coolant 95 °C; roll 0.4 rad" },
   ])(
-    "formats legacy messages but preserves rule=$rule text '$message' for every transport",
-    async ({ rule, message, expected }) => {
+    "renders rule=$rule type=$messageType template=$template speech=$speechTemplate for every transport",
+    async ({
+      rule,
+      message,
+      withCondition = !rule,
+      messageType,
+      template,
+      speechTemplate = template,
+    }) => {
+      const includesMessage =
+        !template?.trim() || template.includes("{message}");
+      const speechIncludesMessage =
+        !speechTemplate?.trim() || speechTemplate.includes("{message}");
       const database = new AlertDatabase();
       const bodies: string[] = [];
       vi.stubGlobal(
@@ -155,9 +189,15 @@ describe("outgoing message units", () => {
             coreAlert,
             messageSample: {
               message,
-              generatedZone: message.startsWith("Fridge between")
-                ? { name: "Fridge", lower: 273.15, upper: 373.15 }
-                : undefined,
+              condition: !withCondition
+                ? undefined
+                : {
+                    path: "environment.refrigerator.temperature",
+                    messageType,
+                    state: "alarm",
+                    lower: 273.15,
+                    upper: 373.15,
+                  },
               value: 283.15,
               units: "K",
               capturedAt: now.toISOString(),
@@ -166,8 +206,47 @@ describe("outgoing message units", () => {
           },
           [...transports.keys()],
           now,
-          { soundEnabled: false, speechEnabled: true },
+          {
+            soundEnabled: false,
+            speechEnabled: true,
+            speechTemplate,
+          },
         )!;
+        if (messageType === "default") {
+          const condition = "Condition: 0–100 °C · Reading: 10 °C";
+          for (const template of [
+            undefined,
+            "",
+            "   ",
+            "Notice: {message}",
+            "Notice: {name}",
+            "Fixed notice",
+            "{location}",
+          ]) {
+            const body = renderAlert(alert, template, "Fridge", condition).body;
+            const speech = renderSpeechText(
+              { ...alert, speechTemplate: template },
+              "Fridge",
+              "notify",
+              condition,
+            );
+            for (const rendered of [body, speech]) {
+              expect(rendered).not.toContain(message);
+              if (!template?.trim() || template.includes("{message}")) {
+                expect(rendered.split(condition)).toHaveLength(2);
+              } else {
+                expect(rendered).toBe(
+                  template
+                    .replace("{name}", "Fridge")
+                    .replace("{location}", ""),
+                );
+              }
+            }
+          }
+          expect(renderSpeechText(alert, "Fridge", "resolve", condition)).toBe(
+            "Cleared. Fridge.",
+          );
+        }
         database.ingest(
           {
             sourceKey: alert.sourceKey,
@@ -187,14 +266,39 @@ describe("outgoing message units", () => {
           database,
           transports,
           undefined,
-          { unitMetadata },
+          {
+            unitMetadata,
+            messageTemplates: template
+              ? new Map([...transports.keys()].map((id) => [id, template]))
+              : undefined,
+          },
         );
         await scheduler.runOnce(now);
         expect(bodies).toHaveLength(5);
         for (const body of bodies) {
-          expect(body).toContain(expected);
+          if (messageType === "default" || !includesMessage)
+            expect(body).not.toContain(message);
+          else expect(body).toContain(message);
+          if (withCondition && includesMessage)
+            expect(body).toContain("Condition: 0–100 °C · Reading: 10 °C");
+          else expect(body).not.toContain("Condition:");
+          if (!includesMessage) expect(body).toContain("Notice: alarm");
         }
-        expect(JSON.stringify(announce.mock.calls)).toContain(expected);
+        if (!speechIncludesMessage)
+          expect(JSON.stringify(announce.mock.calls)).toContain(
+            "Notice: alarm",
+          );
+        if (messageType === "default" || !speechIncludesMessage)
+          expect(JSON.stringify(announce.mock.calls)).not.toContain(message);
+        else expect(JSON.stringify(announce.mock.calls)).toContain(message);
+        if (withCondition && speechIncludesMessage)
+          expect(JSON.stringify(announce.mock.calls)).toContain(
+            "Condition: 0–100 °C · Reading: 10 °C",
+          );
+        if (!withCondition || !speechIncludesMessage)
+          expect(JSON.stringify(announce.mock.calls)).not.toContain(
+            "Condition:",
+          );
         if (rule) expect(unitMetadata).not.toHaveBeenCalled();
         expect(database.getAlert(alert.id).message).toBe(message);
         expect(

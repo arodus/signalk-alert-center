@@ -1,10 +1,5 @@
-import { isCoreAlert } from "./core-alerts";
 import { ServerAPI } from "@signalk/server-api";
-import {
-  generatedZoneMessage,
-  isZoneMessage,
-  UnitMetadata,
-} from "../../public/units";
+import { selectZone } from "../../public/units";
 import { normalizeNotification } from "../alerts/normalize";
 import { MessageSample } from "../alerts/types";
 import { SignalKNotificationInput } from "./notifications";
@@ -13,43 +8,57 @@ export function captureMessageSample(
   app: ServerAPI,
   entry: SignalKNotificationInput,
 ): MessageSample | undefined {
-  const { message } = normalizeNotification(entry.path, entry.value);
-  if (!message) return undefined;
-  const core =
-    entry.kind === "core" && isCoreAlert(entry.value) ? entry.value : undefined;
-  if (core?.$source === "signalk-alert-rules") return undefined;
-  const path = core
-    ? core.references?.[0]
-    : entry.path.replace(/^notifications\./, "");
-  if (!path) return undefined;
-  const sample: MessageSample = {
-    message,
-    capturedAt: new Date().toISOString(),
-  };
+  // Core alerts can represent arbitrary conditions, including multiple paths.
+  if (entry.kind === "core" || !entry.path.startsWith("notifications."))
+    return undefined;
+  const { message, state, severity } = normalizeNotification(
+    entry.path,
+    entry.value,
+  );
+  if (state !== "active") return undefined;
+  const path = entry.path.replace(/^notifications\./, "");
   try {
-    // Zone notifications describe the priority-resolved path, not the zone plugin's source.
     const node = app.getSelfPath(path) as
-      { value?: unknown; meta?: { units?: unknown } } | undefined;
-    const metadata = {
+      | {
+          value?: unknown;
+          meta?: Record<string, unknown>;
+          state?: { timedOut?: boolean };
+        }
+      | undefined;
+    if (
+      node?.state?.timedOut ||
+      typeof node?.value !== "number" ||
+      !Number.isFinite(node.value)
+    )
+      return undefined;
+    const metadata: Record<string, unknown> = {
       ...app.getMetadata?.(`vessels.self.${path}`),
-      ...node?.meta,
-      path,
-    } as UnitMetadata;
-    if (!isZoneMessage(message, metadata)) return undefined;
-    const generated = generatedZoneMessage(message, metadata);
-    if (generated)
-      sample.generatedZone = {
-        name: generated.name,
-        lower: generated.lower,
-        upper: generated.upper,
-      };
-    const units = metadata.units;
-    if (typeof node?.value === "number" && Number.isFinite(node.value))
-      sample.value = node.value;
-    if (typeof units === "string") sample.units = units;
+      ...node.meta,
+    };
+    const zone = selectZone(metadata.zones, node.value, severity);
+    if (!zone) return undefined;
+    return {
+      message: message ?? "",
+      capturedAt: new Date().toISOString(),
+      value: node.value,
+      units: typeof metadata.units === "string" ? metadata.units : undefined,
+      condition: {
+        path,
+        state: zone.state,
+        // Other publishers may supply their own text on the same notification path.
+        ...(entry.source === "self.notificationhandler"
+          ? {
+              messageType: zone.message
+                ? ("custom" as const)
+                : ("default" as const),
+            }
+          : {}),
+        lower: zone.lower,
+        upper: zone.upper,
+      },
+    };
   } catch {
-    // Missing readings must not prevent durable ingestion.
-    if (!isZoneMessage(message)) return undefined;
+    // Missing metadata must not prevent durable ingestion.
+    return undefined;
   }
-  return sample;
 }
